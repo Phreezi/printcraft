@@ -39,7 +39,8 @@ cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
    (Apple Silicon e Intel): abrir o DMG e arrastar o PeDeeFe para Aplicações. Não está
    notarizada pela Apple (não há certificado de programador), por isso da primeira vez é preciso
    botão direito no PeDeeFe › Abrir (ou Definições do Sistema › Privacidade e segurança › Abrir
-   na mesma). Os testes automáticos correm também num Mac (GitHub Actions).
+   na mesma). **Em pausa:** por agora só se publica a versão Windows; a do Mac volta quando
+   pedires (a compilação já está preparada).
 
 ## Feito a 23/11 (terceira junção com o PdfCraft original)
 

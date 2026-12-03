@@ -31,12 +31,12 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   with `packaging/windows/package.ps1`, writes `SHA256SUMS`, and publishes a GitHub Release
   `v<workspace version>-test.<run number>` marked *latest* (e.g. `v0.18.1-test.22`). It keeps the
   newest 10 test releases.
-- Since 2026-12 the same run also builds the macOS app (`packaging/macos/package.sh --arch
-  universal`, ad-hoc signed, not notarized: `pedeefe-<version>-macos-universal.dmg` in the same
-  release, added by the `macos-release` job after the Windows build has published) and runs
-  `cargo test --workspace` ("macOS tests", not blocking the release). Both Mac jobs run on João's
-  Mac mini as a self-hosted runner (`runs-on: [self-hosted, macOS]`, registered on this repository;
-  GitHub's macOS machines were often unavailable). Input `what: macos-tests` runs only the tests.
+- The run can also build the macOS app (`packaging/macos/package.sh --arch universal`, ad-hoc
+  signed, not notarized: `pedeefe-<version>-macos-universal.dmg`, added to the release by
+  `macos-release` after the Windows build has published) and run `cargo test --workspace` on
+  `macos-latest`, but only with input `what: all` (`macos-tests`: only those tests). Since
+  2026-12-03 João wants **Windows only** (no macOS or Linux builds) until he says otherwise: the
+  default `what: windows` builds Windows alone.
 - The installed app updates itself from those releases: `crates/ui-egui/src/platform/updates.rs`
   (UI: the prompt at every start, the Updates window of Help ▸ Check for updates, version compare;
   the automatic check's switch is upstream's Preferences ▸ General row) and

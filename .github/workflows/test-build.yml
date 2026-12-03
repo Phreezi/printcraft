@@ -17,19 +17,19 @@
 # macOS (2026-12): the same run also builds PeDeeFe.app for macOS (universal: Apple silicon and
 # Intel) on a DMG, ad-hoc signed and not notarized (no Apple developer certificate): the first open
 # needs right-click ▸ Open, or System Settings ▸ Privacy & Security ▸ Open Anyway. And it runs the
-# workspace's tests ("macOS tests"). Both run on João's Mac mini, a self-hosted runner with the
-# labels `self-hosted` and `macOS` registered on this repository; they don't hold up the release:
-# the Windows build publishes first and the DMG is added to it (with its SHA256SUMS line) later. `what: macos-tests` runs only those tests, without building or publishing.
+# workspace's tests ("macOS tests"), on GitHub's macOS machines, only with `what: all` (the default
+# `windows` builds Windows alone). They don't hold up the release: the Windows build publishes
+# first and the DMG is added to it (with its SHA256SUMS line) later. `what: macos-tests` runs only those tests, without building or publishing.
 name: Test build (Windows)
 
 on:
   workflow_dispatch:
     inputs:
       what:
-        description: "all = build Windows + macOS, publish, run macOS tests; macos-tests = only the macOS tests"
+        description: "windows = build and publish Windows only (default); all = also the macOS app and tests; macos-tests = only the macOS tests"
         type: choice
-        options: [all, macos-tests]
-        default: all
+        options: [windows, all, macos-tests]
+        default: windows
 
 permissions:
   contents: read
@@ -96,10 +96,9 @@ jobs:
 
   macos:
     name: macOS app (DMG, universal)
-    if: github.repository != 'storytold/pdfcraft' && inputs.what != 'macos-tests'
-    # João's Mac mini (a self-hosted runner registered on this repository), not GitHub's macOS
-    # machines: no Actions minutes, and no waiting for GitHub's capacity.
-    runs-on: [self-hosted, macOS]
+    # Off unless asked for (`what: all`): João wants only the Windows build for now (2026-12-03).
+    if: github.repository != 'storytold/pdfcraft' && inputs.what == 'all'
+    runs-on: macos-latest
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -135,8 +134,8 @@ jobs:
 
   macos-tests:
     name: macOS tests
-    if: github.repository != 'storytold/pdfcraft'
-    runs-on: [self-hosted, macOS]
+    if: github.repository != 'storytold/pdfcraft' && (inputs.what == 'all' || inputs.what == 'macos-tests')
+    runs-on: macos-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
