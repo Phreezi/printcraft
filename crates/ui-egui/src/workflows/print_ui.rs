@@ -894,8 +894,8 @@ pub(crate) const DIALOG_WIDTH: f32 = 880.0;
 const PREVIEW_WIDTH: f32 = 340.0;
 /// The height of the preview's drawing (less on a short screen).
 const PREVIEW_HEIGHT: f32 = 530.0;
-/// Every sizing tab's body is at least this tall, so switching tabs doesn't move the dialog.
-const TAB_BODY_HEIGHT: f32 = 112.0;
+/// Every sizing tab's body is at least this tall: Size's two rows, so it has no empty space.
+const TAB_BODY_HEIGHT: f32 = 52.0;
 
 /// The page sizing & handling modes, as the segmented control shows them (in English; drawn
 /// through `tl!`).
@@ -1138,15 +1138,17 @@ fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count
             widgets::radio_value(ui, &mut d.which, Which::All, tl!("All"));
             widgets::radio_value(ui, &mut d.which, Which::Current, tl!("Current page"));
             let pages = widgets::radio_value(ui, &mut d.which, Which::Range, tl!("Pages"));
+            // Always enabled: a click (or typing) in the field chooses Pages, and choosing Pages
+            // puts the cursor in the field.
             let r = ui
-                .add_enabled(
-                    d.which == Which::Range,
-                    egui::TextEdit::singleline(&mut d.range).hint_text(format!("1-{page_count}")).desired_width(110.0),
-                )
+                .add(egui::TextEdit::singleline(&mut d.range).hint_text(format!("1-{page_count}")).desired_width(110.0))
                 // Screen readers name the field after its radio button.
                 .labelled_by(pages.id);
-            if r.gained_focus() {
+            if r.gained_focus() || r.clicked() || r.changed() {
                 d.which = Which::Range;
+            }
+            if pages.clicked() && !r.has_focus() {
+                r.request_focus();
             }
         });
         // Offered only when pages were picked before the dialog opened.

@@ -820,6 +820,30 @@ fn enter_prints_from_the_pages_field() {
     assert_eq!(pdfcraft_model::pages(&doc).len(), 1);
 }
 
+/// 2026-12: "When I click the Pages field, choose Pages": a click in the field while All is
+/// chosen chooses Pages and the field takes the typing; choosing Pages puts the cursor there.
+#[test]
+fn clicking_the_pages_field_chooses_pages() {
+    let out = std::env::temp_dir().join(format!("pdfcraft-click-pages-{}.pdf", std::process::id()));
+    let mut h = saving_dialog(&out);
+    assert_eq!(h.state().print_draft.which, pdfcraft_ui_egui::PrintWhich::All);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Pages").click();
+    h.run_steps(2);
+    assert_eq!(h.state().print_draft.which, pdfcraft_ui_egui::PrintWhich::Range, "the click chose Pages");
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Pages").type_text("2");
+    h.run_steps(1);
+    assert_eq!(h.state().print_draft.range, "2");
+    // Back to All, then the Pages radio: the cursor goes to the field.
+    h.get_by(|n| n.role() == egui::accesskit::Role::RadioButton && n.label().as_deref() == Some("All")).click();
+    h.run_steps(2);
+    assert_eq!(h.state().print_draft.which, pdfcraft_ui_egui::PrintWhich::All);
+    h.get_by(|n| n.role() == egui::accesskit::Role::RadioButton && n.label().as_deref() == Some("Pages")).click();
+    h.run_steps(2);
+    assert_eq!(h.state().print_draft.which, pdfcraft_ui_egui::PrintWhich::Range);
+    assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Pages").is_focused(), "choosing Pages focuses its field");
+    let _ = std::fs::remove_file(out);
+}
+
 #[test]
 fn enter_prints_with_nothing_focused_and_commits_a_typed_number() {
     let out = std::env::temp_dir().join(format!("pdfcraft-enter-copies-{}.pdf", std::process::id()));

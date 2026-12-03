@@ -31,6 +31,10 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   with `packaging/windows/package.ps1`, writes `SHA256SUMS`, and publishes a GitHub Release
   `v<workspace version>-test.<run number>` marked *latest* (e.g. `v0.18.1-test.22`). It keeps the
   newest 10 test releases.
+- Since 2026-12 the same run also builds the macOS app (`packaging/macos/package.sh --arch
+  universal`, ad-hoc signed, not notarized: `pedeefe-<version>-macos-universal.dmg` in the same
+  release) and runs `cargo test --workspace` on `macos-latest` ("macOS tests", not blocking the
+  release). Input `what: macos-tests` runs only those tests. João also tries builds on a Mac mini.
 - The installed app updates itself from those releases: `crates/ui-egui/src/platform/updates.rs`
   (UI: the prompt at every start, the Updates window of Help ▸ Check for updates, version compare;
   the automatic check's switch is upstream's Preferences ▸ General row) and
