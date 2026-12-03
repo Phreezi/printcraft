@@ -1,22 +1,41 @@
 # PeDeeFe: lista de melhorias
 
-A lista de pedidos de melhorias. A ronda de 23/11 juntou pela terceira vez o código original; a de 7/11 juntou de novo o código original (PdfCraft, que
-avançou cerca de 3500 alterações desde 14/10) com as nossas alterações; a versão de teste publicada
-instala-se por cima da anterior (Preferências › Atualizações, ou o aviso ao abrir).
+A lista de pedidos de melhorias. A ronda de 03/12 juntou pela quarta vez o código original
+(PdfCraft 0.23.1); as de 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
+cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
 
 ## Por fazer
 
-(Nada por agora.)
+1. **Voltar a pôr o que a junção de 03/12 deixou para trás.** O PdfCraft refez a vista das
+   páginas, as teclas e as janelas sobre uma biblioteca nova (craft-libs), e estas partes do
+   PeDeeFe ainda não foram refeitas por cima dela:
+   - página única a rolar por todas as páginas;
+   - Espaço / Shift+Espaço e Page Down / Page Up a saltar para o topo da página seguinte/anterior;
+   - deslocamento com o botão do meio que fica preso e anda em todas as direções;
+   - arrastar um separador para fora para abrir outra janela (há a vista dividida do PdfCraft).
+2. **Aparência: o tema chamado "ArtCraft"** em Preferências › Aparência vem da biblioteca do
+   PdfCraft; mudar-lhe o nome precisa de uma alteração nessa biblioteca.
 
-## Feito a 03/12
+## Feito a 03/12 (quarta junção com o PdfCraft original)
 
-1. **Imprimir: carregar no campo das páginas escolhe "Páginas".** Antes o campo estava desligado
+1. **Junção com o PdfCraft 0.23.1 de 03/12** (cerca de 900 alterações desde 23/11). O PdfCraft
+   passou a assentar numa biblioteca comum (craft-libs): menus, caixas de escolha, teclas e
+   avisos novos. Chegam, entre outras coisas, grupos de separadores, separadores fixos e
+   verticais, tipos de letra próprios (e Unicode) no texto acrescentado, marcas de impressão e
+   sangria, e confirmação ao apagar páginas pelo botão direito. Mantém-se o que é do PeDeeFe: nome,
+   atualizações (o aviso ao abrir e Ajuda › Procurar atualizações), o nosso diálogo Imprimir,
+   Impressão Rápida, Editar texto e imagens (seleção, colar, imagem à frente do texto) e o
+   português de Portugal. O que ainda falta refazer está em "Por fazer".
+2. **"Selecionar área" passa a ser um comando** (barra de ferramentas, painel Editar um PDF e
+   paleta de comandos), e o aviso "Clique em texto ou numa imagem…" só aparece quando se liga
+   Editar texto e imagens, não de cada vez que se carrega de novo.
+3. **Imprimir: carregar no campo das páginas escolhe "Páginas".** Antes o campo estava desligado
    enquanto não se escolhia "Páginas"; agora um clique (ou escrever) no campo escolhe logo
    "Páginas", e escolher "Páginas" põe o cursor no campo.
-2. **Imprimir: menos espaço vazio em "Dimensionamento e processamento de páginas".** A caixa de
+4. **Imprimir: menos espaço vazio em "Dimensionamento e processamento de páginas".** A caixa de
    Tamanho fica só com as duas linhas (Ajustar… e Escala personalizada); as outras abas crescem
    só o que precisam.
-3. **Versão para Mac.** A versão de teste passa a trazer também `pedeefe-…-macos-universal.dmg`
+5. **Versão para Mac.** A versão de teste passa a trazer também `pedeefe-…-macos-universal.dmg`
    (Apple Silicon e Intel): abrir o DMG e arrastar o PeDeeFe para Aplicações. Não está
    notarizada pela Apple (não há certificado de programador), por isso da primeira vez é preciso
    botão direito no PeDeeFe › Abrir (ou Definições do Sistema › Privacidade e segurança › Abrir
