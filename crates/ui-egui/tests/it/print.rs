@@ -8,20 +8,58 @@ use pdfcraft_ui_egui::print_ui::{
     PAPER_CHOICES, PickDrag, area_label, decimal_comma, drag_window, move_window, pick_note, poster_preview, poster_run, printable_aspect,
     scale_label, sheet_label, window_fit_percent, window_landscape,
 };
-use pdfcraft_ui_egui::{Dialog, PdfCraftApp, PrintArea, PrintDraft, PrintHandling};
+use pdfcraft_ui_egui::settings::PdfCraftSettings;
+use pdfcraft_ui_egui::{PdfCraftApp, PrintArea, PrintDraft, PrintHandling};
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::sync::Arc;
+
+use craft::host::{Picked, ScriptedFiles};
+
+use crate::support::AppHarness;
+
+thread_local! {
+    /// The pickers and files of this test's app (each test runs on its own thread).
+    static FILES: RefCell<Arc<ScriptedFiles>> = RefCell::new(Arc::new(ScriptedFiles::new()));
+}
+
+/// Save as PDF's file picker answers `out` next.
+fn save_to(out: &Path) {
+    FILES.with(|f| f.borrow().queue(Picked::Paths(vec![out.to_path_buf()])));
+}
+
+/// What was written at `out`, if anything.
+fn written(out: &Path) -> Option<Vec<u8>> {
+    FILES.with(|f| f.borrow().file(out))
+}
+
+/// The app of [`harness`], its pickers answering from this test's files.
+fn app() -> PdfCraftApp {
+    crate::control::app_with_files(FILES.with(|f| f.borrow().clone()))
+}
+
+/// Print settings saved under PeDeeFe's key (`{"print": …}` JSON, as the dialog keeps them).
+fn print_settings(json: &str) -> PdfCraftSettings {
+    let mut s = PdfCraftSettings::default();
+    let v: serde_json::Value = serde_json::from_str(json).unwrap();
+    s.print.pedeefe = Some(v["print"].to_string());
+    s
+}
 
 /// The Print dialog's control labelled `label`, not the window's menu item or the page box of the
 /// same name.
 fn dialog_button<'a>(h: &'a Harness<'static, PdfCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
     use egui::accesskit::Role;
-    h.get_by(|n| n.label().as_deref() == Some(label) && !matches!(n.role(), Role::MenuItem | Role::TextInput))
+    h.get_by(|n| n.label().as_deref() == Some(label) && !matches!(n.role(), Role::MenuItem | Role::TextInput | Role::Group))
 }
 
 fn harness() -> Harness<'static, PdfCraftApp> {
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
-        app.open_bytes("form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "form.pdf", None, include_bytes!("../data/form.pdf").to_vec()).unwrap();
         app
     });
     h.run_steps(4);
@@ -52,10 +90,11 @@ fn current_print_page_saves_the_viewed_page_when_labels_restart() {
         bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     bytes.extend_from_slice(format!("trailer << /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
-        app.open_bytes("labelled.pdf", None, bytes).unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "labelled.pdf", None, bytes).unwrap();
         app
     });
     h.run_steps(4);
@@ -63,23 +102,22 @@ fn current_print_page_saves_the_viewed_page_when_labels_restart() {
     let labels: Vec<_> = h.state().session.get(id).unwrap().info.pages.iter().map(|p| p.label.as_str()).collect();
     assert_eq!(labels, ["i", "ii", "iii", "1", "2"]);
     for (current, expected) in [[255, 0, 0], [0, 255, 0]].into_iter().enumerate() {
-        h.state_mut().set_option("page", &(current + 1).to_string()).unwrap();
+        h.set_option("page", &(current + 1).to_string()).unwrap();
         h.run_steps(3);
-        assert!(h.state_mut().execute("print.dialog"));
+        assert!(h.execute("print.dialog"));
         h.run_steps(3);
         dialog_button(&h, "Current page").click();
         h.run_steps(3);
         assert_eq!(h.state().print_draft.current_page, current);
         h.get_by_label("Sheet 1 of 1");
         let out = std::env::temp_dir().join(format!("pdfcraft-print-current-{}-{current}.pdf", std::process::id()));
-        h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+        save_to(&out);
         h.state_mut().print_draft.printer = None;
         h.run_steps(1);
         h.get_by_label("Save as PDF").click();
         h.run_steps(3);
-        assert_eq!(h.state().dialog, None);
-        let saved = std::sync::Arc::new(std::fs::read(&out).unwrap());
-        std::fs::remove_file(out).unwrap();
+        assert!(!h.state().print_open);
+        let saved = std::sync::Arc::new(written(&out).unwrap());
         let doc = pdfcraft_cos::Document::open(saved.clone()).unwrap();
         assert_eq!(pdfcraft_model::pages(&doc).len(), 1);
         let mut renderer = pdfcraft_render::PageRenderer::new(saved, Default::default());
@@ -93,9 +131,9 @@ fn current_print_page_saves_the_viewed_page_when_labels_restart() {
 #[test]
 fn print_dialog_lays_out_sheets_and_saves_a_pdf() {
     let mut h = harness();
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
-    assert_eq!(h.state().dialog, Some(Dialog::Print));
+    assert!(h.state().print_open);
     // Each section is a titled panel.
     for title in ["Printer", "Pages to Print", "Page Sizing & Handling", "Orientation", "Comments & Forms"] {
         h.get_by_label(title);
@@ -107,18 +145,17 @@ fn print_dialog_lays_out_sheets_and_saves_a_pdf() {
     h.get_by_label("Sheet 1 of 1");
     // No printer on a test machine: Save as PDF.
     let out = std::env::temp_dir().join(format!("pdfcraft-print-test-{}.pdf", std::process::id()));
-    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    save_to(&out);
     h.state_mut().print_draft.printer = None;
     // Chosen, so a printer list arriving late doesn't pick a real printer instead.
     h.state_mut().print_draft.printer_chosen = true;
     h.run_steps(1);
     h.get_by_label("Save as PDF").click();
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None);
-    let bytes = std::fs::read(&out).expect("saved");
+    assert!(!h.state().print_open);
+    let bytes = written(&out).expect("saved");
     let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(bytes)).unwrap();
     assert_eq!(pdfcraft_model::pages(&doc).len(), 1);
-    let _ = std::fs::remove_file(out);
 }
 
 /// Pages picked beforehand are what the dialog offers to print (Acrobat's "Selected pages").
@@ -127,38 +164,37 @@ fn print_dialog_prints_the_selected_pages() {
     use pdfcraft_ui_egui::PrintWhich;
     let mut h = harness();
     let bytes = h.state().session.create_blank(200.0, 300.0, 5).unwrap();
-    h.state_mut().open_bytes("five.pdf", None, bytes.as_ref().clone()).unwrap();
+    h.state_mut().open_bytes(&egui::Context::default(), "five.pdf", None, bytes.as_ref().clone()).unwrap();
     h.run_steps(3);
     let tab = h.state().views.len() - 1;
     // Nothing picked: the whole document, and no "Selected pages" choice.
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     assert_eq!(h.state().print_draft.which, PrintWhich::All);
     assert!(h.query_by_label_contains("Selected pages").is_none());
     h.get_by_label("Sheet 1 of 5");
-    h.state_mut().dialog = None;
+    h.state_mut().print_open = false;
     h.run_steps(2);
     // Pages 2 and 4 picked.
     h.state_mut().views[tab].select_pages(&[1, 3]);
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     assert_eq!(h.state().print_draft.which, PrintWhich::Selected);
     h.get_by_label("Selected pages (2)");
     h.get_by_label("Sheet 1 of 2");
     let out = std::env::temp_dir().join(format!("pdfcraft-print-selected-{}.pdf", std::process::id()));
-    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    save_to(&out);
     h.state_mut().print_draft.printer = None;
     h.run_steps(1);
     h.get_by_label("Save as PDF").click();
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None);
-    let saved = std::fs::read(&out).expect("saved");
+    assert!(!h.state().print_open);
+    let saved = written(&out).expect("saved");
     let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(saved)).unwrap();
     assert_eq!(pdfcraft_model::pages(&doc).len(), 2);
-    let _ = std::fs::remove_file(out);
     // The selection gone, the remembered choice falls back to the whole document.
     h.state_mut().views[tab].select_pages(&[]);
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     assert_eq!(h.state().print_draft.which, PrintWhich::All);
     assert!(h.state().print_draft.selected.is_empty());
@@ -167,7 +203,7 @@ fn print_dialog_prints_the_selected_pages() {
 #[test]
 fn invalid_ranges_are_explained_in_the_preview() {
     let mut h = harness();
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(2);
     h.state_mut().print_draft.which = pdfcraft_ui_egui::PrintWhich::Range;
     h.state_mut().print_draft.range = "7".into();
@@ -179,7 +215,7 @@ fn invalid_ranges_are_explained_in_the_preview() {
 fn paper_is_a4_or_a3_and_a4_by_default() {
     assert_eq!(PAPER_CHOICES.map(|p| p.0), ["A4", "A3"]);
     let mut h = harness();
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(3);
     h.get_by_label("A4");
     h.get_by_label("A3");
@@ -195,7 +231,7 @@ fn paper_is_a4_or_a3_and_a4_by_default() {
 fn window_is_a_print_area_for_every_mode() {
     use pdfcraft_engine::print::Layout;
     let mut h = harness();
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(3);
     // Four sizing modes, no Window tab: Window is the print area beside them, Full page first.
     for tab in ["Size", "Poster", "Multiple", "Booklet", "Full page", "Window"] {
@@ -279,7 +315,7 @@ fn the_picker_line_follows_the_sizing_mode() {
 #[test]
 fn window_picker_draws_and_moves_the_area() {
     let mut h = harness();
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(3);
     dialog_button(&h, "Window").click();
     h.run_steps(2);
@@ -321,7 +357,7 @@ fn window_picker_draws_and_moves_the_area() {
     h.run_steps(3);
     assert!(!h.state().print_draft.picking, "Escape cancels the picker");
     assert_eq!(h.state().print_draft.region, before, "and puts the area back");
-    assert_eq!(h.state().dialog, Some(Dialog::Print), "the Print dialog stays open");
+    assert!(h.state().print_open, "the Print dialog stays open");
     h.get_by_label("Select area…");
 }
 
@@ -346,7 +382,7 @@ fn near(a: [f64; 4], b: [f64; 4], tol: f64) -> bool {
 #[test]
 fn window_picker_shift_drag_keeps_the_sheet_shape() {
     let mut h = harness();
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(3);
     dialog_button(&h, "Window").click();
     h.run_steps(2);
@@ -413,39 +449,39 @@ fn window_geometry() {
 
 #[test]
 fn print_settings_are_remembered() {
-    let mut app = PdfCraftApp::new();
-    app.print_draft.printer = Some("Office".into());
-    app.print_draft.printer_chosen = true;
-    app.print_draft.paper = 1;
-    app.print_draft.grayscale = true;
-    app.print_draft.duplex = pdfcraft_engine::print::spool::Duplex::LongEdge;
-    let saved = app.persist();
-    let mut again = PdfCraftApp::new();
-    again.restore(&saved);
+    let mut first = app();
+    first.print_draft.printer = Some("Office".into());
+    first.print_draft.printer_chosen = true;
+    first.print_draft.paper = 1;
+    first.print_draft.grayscale = true;
+    first.print_draft.duplex = pdfcraft_engine::print::spool::Duplex::LongEdge;
+    let saved = first.settings_snapshot();
+    let mut again = app();
+    again.apply_settings(&saved);
     let d = &again.print_draft;
     assert_eq!(d.printer.as_deref(), Some("Office"));
     assert!(d.printer_chosen && d.grayscale);
     // The proportions check box and the Window tab's output choice are gone (Shift while
     // dragging; the Size and Poster tabs): not saved any more, and a file from before, which has
     // them, still loads.
-    assert!(app.print_draft.prefs().get("lock_aspect").is_none());
-    assert!(app.print_draft.prefs().get("window_poster").is_none());
-    let mut old = PdfCraftApp::new();
-    old.restore(r#"{"print": {"paper": "A3", "lock_aspect": false, "window_poster": true}}"#);
+    assert!(first.print_draft.prefs().get("lock_aspect").is_none());
+    assert!(first.print_draft.prefs().get("window_poster").is_none());
+    let mut old = app();
+    old.apply_settings(&print_settings(r#"{"print": {"paper": "A3", "lock_aspect": false, "window_poster": true}}"#));
     assert_eq!(old.print_draft.paper, 1);
     assert_eq!((old.print_draft.area, old.print_draft.handling), (PrintArea::FullPage, PrintHandling::Size));
     // The print area and the window last for the session, not between sessions.
-    let mut window = PdfCraftApp::new();
+    let mut window = app();
     window.print_draft.area = PrintArea::Window;
     window.print_draft.region = Some([1.0, 2.0, 30.0, 40.0]);
-    let mut next = PdfCraftApp::new();
-    next.restore(&window.persist());
+    let mut next = app();
+    next.apply_settings(&window.settings_snapshot());
     assert_eq!((next.print_draft.area, next.print_draft.region), (PrintArea::FullPage, None));
     assert_eq!(d.paper, 1);
     assert_eq!(d.duplex, pdfcraft_engine::print::spool::Duplex::LongEdge);
     // Untrusted settings: nonsense keeps the defaults.
-    let mut odd = PdfCraftApp::new();
-    odd.restore(r#"{"print": {"paper": "Letter", "dpi": 7, "printer": 12, "duplex": "sideways"}}"#);
+    let mut odd = app();
+    odd.apply_settings(&print_settings(r#"{"print": {"paper": "Letter", "dpi": 7, "printer": 12, "duplex": "sideways"}}"#));
     assert_eq!(odd.print_draft.paper, 0);
     assert_eq!(odd.print_draft.dpi, 300);
     assert_eq!(odd.print_draft.printer, None);
@@ -491,7 +527,7 @@ fn preview_labels_format_like_acrobat() {
 /// The dialog open on form.pdf (one 300 × 400 page), with `set` applied to the draft.
 fn dialog_with(set: impl FnOnce(&mut PrintDraft)) -> Harness<'static, PdfCraftApp> {
     let mut h = harness();
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(2);
     set(&mut h.state_mut().print_draft);
     h.run_steps(3);
@@ -539,9 +575,9 @@ fn preview_reports_the_real_scale_and_printed_size() {
     // A page the sheet's size prints at 100 % with Fit, the same as Actual size (R3).
     let mut h = harness();
     let bytes = h.state().session.create_blank(A4.0, A4.1, 1).unwrap();
-    h.state_mut().open_bytes("a4.pdf", None, bytes.as_ref().clone()).unwrap();
+    h.state_mut().open_bytes(&egui::Context::default(), "a4.pdf", None, bytes.as_ref().clone()).unwrap();
     h.run_steps(2);
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(3);
     assert_eq!(h.state().print_draft.size, SizeMode::Fit, "Fit is the default");
     h.get_by_label("Scale: 100%");
@@ -655,24 +691,24 @@ fn close(a: Rect, b: Rect) -> bool {
 
 #[test]
 fn control_verbs_set_the_print_area_and_poster_scale() {
-    let mut app = PdfCraftApp::new();
-    app.set_option("print-area", "window").unwrap();
+    let mut app = app();
+    app.set_option(&egui::Context::default(), "print-area", "window").unwrap();
     assert_eq!(app.print_draft.area, PrintArea::Window);
-    app.set_option("print-area", "full").unwrap();
+    app.set_option(&egui::Context::default(), "print-area", "full").unwrap();
     assert_eq!(app.print_draft.area, PrintArea::FullPage);
-    assert!(app.set_option("print-area", "sideways").is_err());
+    assert!(app.set_option(&egui::Context::default(), "print-area", "sideways").is_err());
     // The old Window tab: a script asking for it gets the Window area, the sizing mode unchanged.
-    app.set_option("print-tab", "poster").unwrap();
-    app.set_option("print-tab", "window").unwrap();
+    app.set_option(&egui::Context::default(), "print-tab", "poster").unwrap();
+    app.set_option(&egui::Context::default(), "print-tab", "window").unwrap();
     assert_eq!((app.print_draft.area, app.print_draft.handling), (PrintArea::Window, PrintHandling::Poster));
-    assert!(app.set_option("print-window-output", "poster").is_err(), "the Window-only output choice is gone");
-    app.set_option("print-poster-scale", "350%").unwrap();
+    assert!(app.set_option(&egui::Context::default(), "print-window-output", "poster").is_err(), "the Window-only output choice is gone");
+    app.set_option(&egui::Context::default(), "print-poster-scale", "350%").unwrap();
     assert_eq!(app.print_draft.poster_scale, 350.0);
     for bad in ["5", "5000", "NaN", "inf", "big"] {
-        assert!(app.set_option("print-poster-scale", bad).is_err(), "{bad}");
+        assert!(app.set_option(&egui::Context::default(), "print-poster-scale", bad).is_err(), "{bad}");
     }
     assert_eq!(app.print_draft.poster_scale, 350.0);
-    assert!(app.set_option("print-lock", "on").is_err(), "the proportions lock is gone");
+    assert!(app.set_option(&egui::Context::default(), "print-lock", "on").is_err(), "the proportions lock is gone");
 }
 
 #[test]
@@ -680,7 +716,7 @@ fn print_dialog_opens_at_its_final_size() {
     // The settings scroll on a short screen; the scroll area must not make the dialog unfold
     // frame by frame (it then also moves under the pointer).
     let mut h = harness();
-    h.state_mut().execute("print.dialog");
+    h.execute("print.dialog");
     h.run_steps(3);
     let first = (h.get_by_label("A3").rect(), h.get_by_label("Sheets: 1").rect());
     for _ in 0..6 {
@@ -695,8 +731,8 @@ fn cut_stack_dialog_previews_saves_and_refuses_duplex() {
     let mut h = harness();
     // Ten source pages, generated using the headless engine.
     let bytes = h.state().session.create_blank(200.0, 300.0, 10).unwrap();
-    h.state_mut().open_bytes("numbered.pdf", None, bytes.as_ref().clone()).unwrap();
-    h.state_mut().execute("print.dialog");
+    h.state_mut().open_bytes(&egui::Context::default(), "numbered.pdf", None, bytes.as_ref().clone()).unwrap();
+    h.execute("print.dialog");
     h.run_steps(3);
     h.get_by_label("Multiple").click();
     h.run_steps(2);
@@ -722,40 +758,40 @@ fn cut_stack_dialog_previews_saves_and_refuses_duplex() {
     // Chosen, so a printer list arriving late doesn't pick a real printer instead.
     h.state_mut().print_draft.printer_chosen = true;
     let out = std::env::temp_dir().join(format!("pdfcraft-cut-stack-ui-{}.pdf", std::process::id()));
-    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    save_to(&out);
     h.run_steps(2);
     h.get_by_label("Save as PDF").click();
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None);
-    let printed = pdfcraft_cos::Document::open(std::sync::Arc::new(std::fs::read(&out).unwrap())).unwrap();
+    assert!(!h.state().print_open);
+    let printed = pdfcraft_cos::Document::open(std::sync::Arc::new(written(&out).unwrap())).unwrap();
     assert_eq!(pdfcraft_model::pages(&printed).len(), 3);
-    let _ = std::fs::remove_file(out);
 }
 
 #[test]
 fn a_failed_save_as_pdf_keeps_the_dialog_open() {
+    let out = std::env::temp_dir().join(format!("pdfcraft-missing-{}", std::process::id())).join("x.pdf");
+    FILES.with(|f| *f.borrow_mut() = Arc::new(ScriptedFiles::new().failing_writes(&out)));
     let mut h = harness();
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     h.state_mut().print_draft.printer = None;
     h.state_mut().print_draft.printer_chosen = true;
-    // A folder that doesn't exist: the write fails.
-    let out = std::env::temp_dir().join(format!("pdfcraft-missing-{}", std::process::id())).join("x.pdf");
-    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    // The write fails.
+    save_to(&out);
     h.run_steps(2);
     h.get_by_label("Save as PDF").click();
     h.run_steps(3);
-    assert_eq!(h.state().dialog, Some(Dialog::Print), "the dialog stays open, with its settings");
-    let toast = h.state().toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+    assert!(h.state().print_open, "the dialog stays open, with its settings");
+    let toast = crate::support::shown_notice(&h).unwrap_or_default();
     assert!(toast.contains("Could not save"), "the user is told why: {toast:?}");
 }
 
 /// The dialog on form.pdf printing to `out` (Save as PDF, as there is no printer here).
 fn saving_dialog(out: &std::path::Path) -> Harness<'static, PdfCraftApp> {
     let mut h = harness();
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
-    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    save_to(out);
     h.state_mut().print_draft.printer = None;
     h.state_mut().print_draft.printer_chosen = true;
     h.run_steps(2);
@@ -766,7 +802,6 @@ fn saving_dialog(out: &std::path::Path) -> Harness<'static, PdfCraftApp> {
 #[test]
 fn enter_prints_from_the_pages_field() {
     let out = std::env::temp_dir().join(format!("pdfcraft-enter-pages-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&out);
     let mut h = saving_dialog(&out);
     // Choose Pages, click into its field, type, press Enter.
     h.get_by(|n| n.role() == egui::accesskit::Role::RadioButton && n.label().as_deref() == Some("Pages")).click();
@@ -780,22 +815,19 @@ fn enter_prints_from_the_pages_field() {
     assert!(h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Pages").is_focused(), "typing in the field");
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None, "Enter printed and closed the dialog");
-    let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(std::fs::read(&out).expect("printed"))).unwrap();
+    assert!(!h.state().print_open, "Enter printed and closed the dialog");
+    let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(written(&out).expect("printed"))).unwrap();
     assert_eq!(pdfcraft_model::pages(&doc).len(), 1);
-    let _ = std::fs::remove_file(out);
 }
 
 #[test]
 fn enter_prints_with_nothing_focused_and_commits_a_typed_number() {
     let out = std::env::temp_dir().join(format!("pdfcraft-enter-copies-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&out);
     let mut h = saving_dialog(&out);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None, "Enter is the Print button");
-    assert!(out.exists());
-    let _ = std::fs::remove_file(&out);
+    assert!(!h.state().print_open, "Enter is the Print button");
+    assert!(written(&out).is_some());
     // A custom scale typed into its field, then Enter: printed with the new value.
     let mut h = saving_dialog(&out);
     h.state_mut().print_draft.size = SizeMode::Custom(100.0);
@@ -807,9 +839,9 @@ fn enter_prints_with_nothing_focused_and_commits_a_typed_number() {
     h.run_steps(1);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None);
+    assert!(!h.state().print_open);
     assert_eq!(h.state().print_draft.custom_scale, 50.0, "the typed value counts");
-    let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(std::fs::read(&out).expect("printed"))).unwrap();
+    let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(written(&out).expect("printed"))).unwrap();
     let page = &pdfcraft_model::pages(&doc)[0];
     let contents = page.dict.get(b"Contents").expect("contents").clone();
     let content = match &*doc.resolve(&contents) {
@@ -817,7 +849,6 @@ fn enter_prints_with_nothing_focused_and_commits_a_typed_number() {
         other => panic!("{other:?}"),
     };
     assert!(content.starts_with("q 0.5 0 0 0.5 "), "printed at 50 %: {content}");
-    let _ = std::fs::remove_file(out);
 }
 
 /// The Enter that opens the dialog (the command palette's "print" + Enter) must not also print:
@@ -825,22 +856,22 @@ fn enter_prints_with_nothing_focused_and_commits_a_typed_number() {
 #[test]
 fn the_enter_that_opens_the_dialog_does_not_print() {
     let out = std::env::temp_dir().join(format!("pdfcraft-enter-palette-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&out);
     let mut h = harness();
-    h.state_mut().save_override = Some(out.to_string_lossy().into_owned());
+    save_to(&out);
     h.state_mut().print_draft.printer = None;
     h.state_mut().print_draft.printer_chosen = true;
-    h.state_mut().set_option("palette", "print").unwrap();
+    h.set_option("palette", "").unwrap();
+    h.run_steps(2);
+    h.event(egui::Event::Text("print".into()));
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, Some(Dialog::Print), "the palette opened the dialog");
-    assert!(!out.exists(), "nothing printed before the dialog was seen");
+    assert!(h.state().print_open, "the palette opened the dialog");
+    assert!(written(&out).is_none(), "nothing printed before the dialog was seen");
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, None, "the second Enter prints");
-    assert!(out.exists());
-    let _ = std::fs::remove_file(&out);
+    assert!(!h.state().print_open, "the second Enter prints");
+    assert!(written(&out).is_some());
 }
 
 /// R4: page-range errors read in the UI's language, under the preview and in the toast.
@@ -848,9 +879,8 @@ fn the_enter_that_opens_the_dialog_does_not_print() {
 fn page_range_errors_are_translated() {
     use pdfcraft_ui_egui::PrintWhich;
     let out = std::env::temp_dir().join(format!("pdfcraft-range-pt-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&out);
     let mut h = saving_dialog(&out);
-    h.state_mut().set_option("language", "pt-pt").unwrap();
+    h.set_option("language", "pt-pt").unwrap();
     for (range, subset, message) in [
         ("5", print::Subset::All, "A página 5 está fora do intervalo (1–1)"),
         ("a", print::Subset::All, "«a» não é um número nem uma etiqueta de página"),
@@ -863,18 +893,18 @@ fn page_range_errors_are_translated() {
         h.get_by_label_contains(message);
         h.key_press(egui::Key::Enter);
         h.run_steps(2);
-        assert_eq!(h.state().dialog, Some(Dialog::Print), "nothing to print: the dialog stays");
+        assert!(h.state().print_open, "nothing to print: the dialog stays");
         assert!(!h.state_mut().print_now());
-        let toast = h.state().toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
+        h.run_steps(1);
+        let toast = crate::support::shown_notice(&h).unwrap_or_default();
         assert_eq!(toast, message);
     }
-    assert!(!out.exists());
+    assert!(written(&out).is_none());
 }
 
 #[test]
 fn enter_does_not_print_while_a_menu_or_the_picker_is_open() {
     let out = std::env::temp_dir().join(format!("pdfcraft-enter-menu-{}.pdf", std::process::id()));
-    let _ = std::fs::remove_file(&out);
     let mut h = saving_dialog(&out);
     // An open combo box takes Enter (to pick its item).
     h.get_by_value("Document and markups").click();
@@ -882,11 +912,15 @@ fn enter_does_not_print_while_a_menu_or_the_picker_is_open() {
     h.get_by_label("Form fields only");
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, Some(Dialog::Print), "a menu was open: no print");
-    assert!(!out.exists());
-    // The window picker: Enter does nothing there either.
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
+    assert!(h.state().print_open, "a menu was open: no print");
+    assert!(written(&out).is_none());
+    // The window picker: Enter does nothing there either. (The Enter picked the menu's item and
+    // closed it; an Escape now would close the dialog.)
+    if egui::Popup::is_any_open(&h.ctx) {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+    }
+    assert!(h.state().print_open, "closing the menu left the dialog open");
     h.state_mut().print_draft.area = PrintArea::Window;
     h.run_steps(2);
     h.get_by_label("Select area…").click();
@@ -894,16 +928,16 @@ fn enter_does_not_print_while_a_menu_or_the_picker_is_open() {
     assert!(h.state().print_draft.picking);
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
-    assert_eq!(h.state().dialog, Some(Dialog::Print));
+    assert!(h.state().print_open);
     assert!(h.state().print_draft.picking, "still picking");
-    assert!(!out.exists());
+    assert!(written(&out).is_none());
     // Escape still cancels: the picker first, then the dialog.
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    assert_eq!(h.state().dialog, None);
-    assert!(!out.exists(), "cancelled, not printed");
+    assert!(!h.state().print_open);
+    assert!(written(&out).is_none(), "cancelled, not printed");
 }
 
 #[test]
@@ -928,7 +962,7 @@ fn quick_print_prepares_fit_sheets_on_a4_without_the_dialog() {
 fn print_dialog_shows_the_printer_driver_options() {
     use pdfcraft_engine::print::spool;
     let mut h = harness();
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     h.state_mut().print_draft.printer = None;
     h.run_steps(1);
@@ -950,7 +984,7 @@ fn print_dialog_shows_the_printer_driver_options() {
     h.run_steps(2);
     h.get_by_label("Printer properties");
     h.get_by_label("Media");
-    h.get_by_label("Paper tray");
+    assert!(h.query_all_by_label("Paper tray").next().is_some(), "the option and its drop-down");
     assert_eq!(h.state().print_draft.job("form.pdf").options, [("InputSlot".to_string(), "Tray2".to_string())]);
     h.get_by_label("Reset to printer defaults").click();
     h.run_steps(2);
@@ -980,9 +1014,9 @@ fn printers_listed_in_the_background_preselect_the_default_unless_one_was_picked
             Printer { name: "Front Desk".into(), default: true, two_sided: None, description: String::new() },
         ]
     }));
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(2);
-    assert_eq!(h.state().dialog, Some(Dialog::Print), "the dialog doesn't wait for the printers");
+    assert!(h.state().print_open, "the dialog doesn't wait for the printers");
     assert!(h.state().print_draft.listing);
     assert_eq!(h.state().print_draft.printer, None);
     drop(hold);
@@ -997,9 +1031,9 @@ fn printers_listed_in_the_background_preselect_the_default_unless_one_was_picked
 
     // Opened again: last time's list shows at once; a choice made before the fresh list
     // arrives is kept.
-    h.state_mut().dialog = None;
+    h.state_mut().print_open = false;
     let hold = gate.lock().unwrap();
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(2);
     assert_eq!(h.state().print_draft.printers.len(), 2, "the last list shows while looking");
     {
@@ -1029,7 +1063,7 @@ fn a_printer_without_two_sided_printing_points_to_its_properties() {
             Printer { name: "Office PS".into(), default: false, two_sided: Some(false), description: String::new() },
         ]
     }));
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while h.state().print_draft.printers.is_empty() && std::time::Instant::now() < deadline {
         h.run_steps(1);
@@ -1050,9 +1084,9 @@ fn the_next_document_prints_all_pages_again() {
     use pdfcraft_ui_egui::PrintWhich;
     let mut h = harness();
     let first = h.state().session.create_blank(200.0, 300.0, 5).unwrap();
-    h.state_mut().open_bytes("first.pdf", None, first.as_ref().clone()).unwrap();
+    h.state_mut().open_bytes(&egui::Context::default(), "first.pdf", None, first.as_ref().clone()).unwrap();
     h.run_steps(3);
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     {
         let d = &mut h.state_mut().print_draft;
@@ -1064,20 +1098,20 @@ fn the_next_document_prints_all_pages_again() {
     }
     h.run_steps(2);
     h.get_by_label("Sheet 1 of 2");
-    h.state_mut().dialog = None;
+    h.state_mut().print_open = false;
     h.run_steps(2);
     // The same document keeps its choice.
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     assert_eq!(h.state().print_draft.which, PrintWhich::Range);
     assert_eq!(h.state().print_draft.range, "1-2");
-    h.state_mut().dialog = None;
+    h.state_mut().print_open = false;
     h.run_steps(2);
     // The next document starts at All.
     let second = h.state().session.create_blank(200.0, 300.0, 3).unwrap();
-    h.state_mut().open_bytes("second.pdf", None, second.as_ref().clone()).unwrap();
+    h.state_mut().open_bytes(&egui::Context::default(), "second.pdf", None, second.as_ref().clone()).unwrap();
     h.run_steps(3);
-    assert!(h.state_mut().execute("print.dialog"));
+    assert!(h.execute("print.dialog"));
     h.run_steps(3);
     let d = &h.state().print_draft;
     assert_eq!(d.which, PrintWhich::All);

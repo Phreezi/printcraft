@@ -10,19 +10,20 @@
 //! is read and spooled before exiting; printing also doesn't depend on the running app being idle
 //! or on its version, and this process never takes part in the single-instance election.
 //!
-//! Errors never crash it: each is logged (standard error and `logs/quick-print.log` in the
-//! settings folder, appended, so the running app's own log is left alone) and shown in a system
+//! Errors never crash it: each is logged (standard error and `logs/quick-print/` in the
+//! settings folder, so the running app's own log is left alone) and shown in a system
 //! message box, in the UI language, and the exit code is 1.
 
 use std::path::{Path, PathBuf};
 
+use pdfcraft_ui_egui::i18n;
 use pdfcraft_ui_egui::quick_print::{self, Usage};
-use pdfcraft_ui_egui::{i18n, window_state};
 
-use crate::logging::AppLogger;
+use craft::platform::logs::AppLogger;
 
-/// Quick Print's log file inside the settings folder's `logs` folder.
-pub const LOG_FILE: &str = "quick-print.log";
+/// Quick Print's log folder inside the settings folder's `logs` folder (apart from the running
+/// app's own log).
+pub const LOG_DIR: &str = "quick-print";
 
 /// Where the files go.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,12 +51,17 @@ pub type Request = Result<Target, Usage>;
 /// process exit code: 0 when every file reached the spooler.
 pub fn run(logger: Option<&AppLogger>, settings_dir: Option<&Path>, request: &Request, files: &[String]) -> i32 {
     if let (Some(logger), Some(dir)) = (logger, settings_dir)
-        && let Err(e) = logger.attach_append(&dir.join("logs").join(LOG_FILE))
+        && let Err(e) = logger.attach_dir(&dir.join("logs").join(LOG_DIR))
     {
         log::warn!("no Quick Print log file: {e}");
     }
-    let app = settings_dir.and_then(|d| window_state::read_app_settings(&d.join("app.ron")));
-    let language = app.as_ref().and_then(|v| v["language"].as_str()).and_then(i18n::normalize_pref).unwrap_or(i18n::AUTO);
+    // The app's settings store: the language, and the Print dialog's remembered choices (the
+    // JSON PeDeeFe keeps under `print.pedeefe`), shaped as `{"print": …}` for `saved_image`.
+    let store = pdfcraft_ui_egui::settings::open();
+    let saved = store.get();
+    let print = saved.print.pedeefe.as_deref().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok());
+    let app = print.map(|p| serde_json::json!({ "print": p }));
+    let language = saved.behavior.language.as_deref().and_then(i18n::normalize_pref).unwrap_or(i18n::AUTO);
     i18n::set_current(i18n::Lang::from_pref(language));
     let image = quick_print::saved_image(app.as_ref());
     let failures = failures(request, files, image, quick_print::print_file);

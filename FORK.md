@@ -13,9 +13,10 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
 
 - `main` of this fork is **stale** (it is PdfCraft as of 2026-10-07) and is not where PeDeeFe
   lives. Never push to it.
-- The current PeDeeFe is the branch **`claude/practical-rubin-4t4ho1`**: the merge of PdfCraft
-  `main` at `9b3e6d6f3` (2026-11-23) into the previous PeDeeFe branch, plus the selection and paste
-  changes. Before it: `claude/lucid-goodall-tnwl5g` (draft PR Phreezi/printcraft#3, PdfCraft
+- The current PeDeeFe is the branch **`claude/festive-ptolemy-vzzhws`**: the merge of PdfCraft
+  `main` at `54d1d5ef4` (2026-12-03, PdfCraft 0.23.1, rebuilt on storytold/craft-libs) into the
+  previous PeDeeFe branch. Before it: `claude/practical-rubin-4t4ho1` (upstream `9b3e6d6f3`,
+  2026-11-23), `claude/lucid-goodall-tnwl5g` (draft PR Phreezi/printcraft#3, PdfCraft
   0.18.1, upstream `5644d56c`, 2026-11-07), and `claude/awesome-darwin-igr6t6` (0.7.1-test.20).
 - New work: branch from the latest PeDeeFe branch (not from `main`), commit, push, and build a test
   release (below). Each session usually gets its own `claude/...` branch name; start it from the
@@ -31,7 +32,8 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   `v<workspace version>-test.<run number>` marked *latest* (e.g. `v0.18.1-test.22`). It keeps the
   newest 10 test releases.
 - The installed app updates itself from those releases: `crates/ui-egui/src/platform/updates.rs`
-  (UI: the prompt at every start, Preferences ▸ Updates, version compare) and
+  (UI: the prompt at every start, the Updates window of Help ▸ Check for updates, version compare;
+  the automatic check's switch is upstream's Preferences ▸ General row) and
   `apps/pdfcraft/src/updates.rs` (asks `api.github.com/repos/Phreezi/printcraft/releases/latest`,
   downloads only from this repo's releases, checks `SHA256SUMS`, runs the MSI after the app
   closes, then reopens the files that were open). **Never break this chain**: asset names
@@ -87,28 +89,29 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
 - **Quick Print** (`--print FILE…`, `--print-to PRINTER FILE…`; Explorer/Outlook verbs):
   `apps/pdfcraft/src/quick_print.rs`, `crates/ui-egui/src/workflows/quick_print.rs`; parsed in
   `apps/pdfcraft/src/startup.rs`.
-- **One app per user + windows**: the fork's `apps/pdfcraft/src/single_instance.rs` (TCP loopback
-  + HMAC token, `instance.json` in `%LOCALAPPDATA%\PeDeeFe`), and `crates/ui-egui/src/windows.rs`
-  (tabs torn off into new windows, moved between windows; `enter_window`, `draw_window`,
-  `show_other_windows`, `tidy_windows`; `view_of_mut` for results landing in another window).
-  `--new-instance`/`--new-window` runs separately.
-- **Viewer**: single page (not continuous) = one page per window **still scrolling through every
-  page** (`DocView::paged()` is true only in full screen); Fit page against the largest page with
-  a gap; Space / Shift+Space and Page Down/Up go to the next/previous page top (`flip_page`,
-  `page_flip_keys` in `canvas/navigation.rs`; `space_pages` in `app/keys.rs`). Middle-button
-  autoscroll latches on every platform and scrolls both ways, each axis with its own dead zone
-  (`canvas/autoscroll.rs`).
-- **Edit text & images**: Delete removes several paragraphs in one pass
-  (`Edit::DeleteTextBlocks`, `pdfcraft_edit::delete_blocks`, automation `text_delete`), Ctrl+A
-  selects every box (`edit_text_keys`, `select_all_boxes` in `tools/edit_text_ui.rs`), a plain
-  click opens a paragraph (`keep_on_click` in `object_ui.rs`), Esc applies typed text and selects
-  its box, a second Esc leaves the tool.
-  **Select area** button in the hotbar (`DocView::area_select`, `hotbar.rs`): every press on the
-  page goes to `object_ui::modified_hit` as `Toggle(None)`, so a drag starting on stacked boxes
-  draws a selection rectangle (non-additive unless Shift/Ctrl). The same toggle heads Add content
-  in the Edit panel (`panels/edit.rs`, `toggle_area_select`, `area_select_on`).
+- **One app per user**: since 2026-12 upstream's `apps/pdfcraft/src/single_instance.rs`, with
+  PeDeeFe's socket folders. The fork's own windows (`crates/ui-egui/src/windows.rs`, tabs torn
+  off into new windows) did not survive upstream's rewrite onto craft-libs: the old file and its
+  tests are kept as `crates/ui-egui/src/windows.rs.pending` and
+  `crates/ui-egui/tests/it/windows.rs.pending` (not compiled) until they are ported; upstream's split view
+  (`panes.rs`) is what there is now.
+- **Viewer (not yet ported after the 2026-12 merge)**: before it, single page scrolled through
+  every page, Space / Shift+Space and Page Down/Up went to the next/previous page top, and
+  middle-button autoscroll latched both ways. Page navigation and keys now live in craft-libs'
+  page view and key routing (`craft::ui::canvas`, `runtime::keys`), so these need new hooks there
+  or in `canvas/navigation.rs` + `app/keys.rs`. Old code: `canvas/navigation.rs`
+  (`flip_page`, `page_flip_keys`), `app/keys.rs` (`space_pages`), `canvas/autoscroll.rs` at
+  `claude/practical-rubin-4t4ho1`.
+- **Edit text & images**: upstream now deletes several objects in one step and Ctrl+A selects
+  every object (`object_ui::delete`, `object_ui::select_all`). **Select area** is the command
+  `edit.select_area` (engine `commands.rs`; `toggle_area_select`, `area_select_on` in
+  `app/commands.rs`): a toolbar slot beside Edit text & images (`hotbar.rs`) and the first row of
+  Add content in the Edit panel (`panels/edit.rs`). While on (`DocView::area_select`),
+  `page_parts_of` in `canvas.rs` registers no paragraph, picture or object parts, so every press
+  reaches `EditTextTool` and starts an area selection (non-additive unless Shift/Ctrl).
 - **Edit text & images, selection and paste (2026-11-23)**: a picture and a paragraph both under
-  the pointer: the smaller lies in front and takes the press (`page_input::picture_in_front`;
+  the pointer: the smaller lies in front and takes the press (`canvas::picture_in_front` raises it to
+  the paragraphs' layer;
   Shift-click uses the same rule, `object_ui::object_at`). A primary click off the pages
   (`pressed_page` is none, in `canvas.rs`) deselects Edit's objects (`deselect_edit_objects`) and
   the Select tool's text. ⌘V pastes centred on the pointer, or the nearest point of a page on
@@ -160,9 +163,16 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
    on each merge; upstream's split view (`panes.rs`) lives beside the fork's windows (a tab
    dragged off the strip goes to a window: `window_tab_drag` in `chrome.rs`).
 
-## Known open points (2026-11-20)
+## Known open points (2026-12-03)
 
-- `paste_ownership::shared_xobject_original_occurrence_owns_delete` (ui-egui tests) fails after
-  the 0.18.1 merge; cause not found.
+- Not yet ported after the 2026-12 merge (upstream rebuilt them on craft-libs): single page
+  scrolling through every page, Space / Page Down paging, middle-button autoscroll both ways,
+  tabs torn off into windows (see the Viewer and One app sections above).
+- Preferences ▸ Appearance shows upstream's theme named "ArtCraft" (a craft-libs theme name; the
+  test in `tests/it/links.rs` notes it). Renaming it needs a hook in craft-libs.
+- In this sandbox: ~37 ui-egui `it` tests fail only for lack of a GPU ("No adapter found"),
+  `content::added_picture_resizes_repeatedly_and_drags_back_from_out_of_bounds_without_smear`
+  fails on upstream too, and `open_worker::tests::file_open_converts_an_office_document_on_the_worker`
+  fails because LibreOffice can't convert here.
 - PdfCraft's browser printing (`workflows/web_print.rs`) is unused by the fork's print dialog.
 - DWG/DXF viewing is postponed (see `MELHORIAS.md`).

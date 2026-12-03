@@ -27,7 +27,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use egui::{Align, Layout};
 
-use crate::{Dialog, PdfCraftApp, theme, widgets};
+use crate::PdfCraftApp;
+use crate::pedeefe_kit::{theme, widgets};
 
 /// The version people see and updates compare with. Test builds set `PDFCRAFT_VERSION` when
 /// they compile (`0.3.0-test.12`, see `.github/workflows/test-build.yml`): the workspace version
@@ -309,8 +310,8 @@ pub(crate) struct Updates {
     /// The app closed to install an update: the next start reopens the files that were open,
     /// at their pages, whatever the reopen-last-session preference says (remembered once).
     pub(crate) resume: bool,
-    /// Scroll Preferences to the Updates section in the next frame.
-    pub(crate) reveal: bool,
+    /// The app's context, to wake it when a check or download finishes (set each frame).
+    pub(crate) ctx: Option<egui::Context>,
 }
 
 impl Default for Updates {
@@ -326,7 +327,7 @@ impl Default for Updates {
             fetch: Fetch::Idle,
             install_on_quit: None,
             resume: false,
-            reveal: false,
+            ctx: None,
         }
     }
 }
@@ -360,6 +361,26 @@ enum Action {
 }
 
 impl PdfCraftApp {
+    /// Whether the app asks for a newer release on its first frame (the desktop app turns it on).
+    pub fn set_startup_update_check(&mut self, on: bool) {
+        self.startup_check = on;
+    }
+
+    /// One frame of PeDeeFe's update flow: the automatic check at start (once), then a finished
+    /// check or download is picked up.
+    pub(crate) fn update_logic(&mut self, ctx: &egui::Context) {
+        self.updates.ctx = Some(ctx.clone());
+        self.ctx = Some(ctx.clone());
+        if std::mem::take(&mut self.startup_check) {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            self.start_automatic_update_check(now);
+        }
+        self.poll_updates();
+        if std::mem::take(&mut self.save_requested) {
+            self.save_settings();
+        }
+    }
+
     /// Help ▸ Check for updates: ask for the latest release and show the outcome.
     pub fn check_for_updates(&mut self) {
         self.start_check(true, false);
@@ -369,7 +390,7 @@ impl PdfCraftApp {
     /// seconds): asks in the background, once per session while it is on, and only offers a
     /// newer release (one not dismissed with "Don't remind me again"). Returns whether it asked.
     pub fn start_automatic_update_check(&mut self, now: u64) -> bool {
-        if self.update_source.is_none() || cfg!(target_arch = "wasm32") || !self.updates.auto || self.updates.auto_checked {
+        if self.update_source.is_none() || cfg!(target_arch = "wasm32") || !self.update_check_at_start || self.updates.auto_checked {
             return false;
         }
         self.updates.auto_checked = true;
@@ -380,7 +401,7 @@ impl PdfCraftApp {
 
     /// Whether the automatic check is on (Preferences ▸ Updates).
     pub fn auto_update_check(&self) -> bool {
-        self.updates.auto
+        self.update_check_at_start
     }
 
     /// The newer release the automatic check found and offers in its notice.
@@ -405,7 +426,7 @@ impl PdfCraftApp {
                 return true;
             }
             let (tx, rx) = std::sync::mpsc::channel();
-            let ctx = self.ctx.clone();
+            let ctx = self.updates.ctx.clone();
             std::thread::spawn(move || {
                 // The receiver may be gone (the app quit): nothing to report to then.
                 let _ = tx.send(source());
@@ -443,7 +464,7 @@ impl PdfCraftApp {
         let version = release.version.clone();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let ctx = self.ctx.clone();
+            let ctx = self.updates.ctx.clone();
             let shared = progress.clone();
             std::thread::spawn(move || {
                 // Repaint while it runs, so the progress bar moves.
@@ -480,18 +501,15 @@ impl PdfCraftApp {
         // Everything open now comes back once the new version starts.
         self.updates.resume = true;
         self.updates.open = false;
-        if self.dialog == Some(Dialog::Preferences) {
-            self.dialog = None;
-        }
-        self.windows.quitting = true;
-        if let Some(ctx) = &self.ctx {
-            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        if let Some(ctx) = self.updates.ctx.clone() {
+            // The quit path asks about unsaved changes first; Cancel there keeps the update ready.
+            self.request_quit(&ctx);
         }
     }
 
     /// The app is about to close: start the pending installer, if any. `false` when it couldn't
     /// start, in which case the close is cancelled and the error shown.
-    pub(crate) fn launch_pending_update(&mut self, ctx: &egui::Context) -> bool {
+    pub(crate) fn launch_pending_update(&mut self) -> bool {
         let Some(path) = self.updates.install_on_quit.take() else { return true };
         let Some(installer) = self.update_installer.clone() else { return true };
         match (installer.launch)(&path) {
@@ -501,9 +519,6 @@ impl PdfCraftApp {
             }
             Err(e) => {
                 log::warn!("{e}");
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.allow_quit = false;
-                self.windows.quitting = false;
                 self.updates.resume = false;
                 self.updates.fetch = Fetch::Failed(e);
                 self.updates.open = true;
@@ -517,7 +532,7 @@ impl PdfCraftApp {
     pub(crate) fn cancel_pending_update(&mut self) {
         if self.updates.install_on_quit.take().is_some() {
             self.updates.resume = false;
-            self.notify(crate::branded(tl!("The update wasn't installed. Install it from Preferences ▸ Updates when you're ready.")));
+            self.notify(crate::branded(tl!("The update wasn't installed. Install it from Help ▸ Check for updates when you're ready.")));
         }
     }
 
@@ -540,8 +555,6 @@ impl PdfCraftApp {
                     self.updates.notice = Some(r.clone());
                 }
                 self.updates.check = Check::Done(result);
-                // The answer grows the Updates section: keep it in view in Preferences.
-                self.updates.reveal |= self.dialog == Some(Dialog::Preferences);
             }
         }
         if let Fetch::Running { rx: Some(rx), version, .. } = &self.updates.fetch {
@@ -551,7 +564,6 @@ impl PdfCraftApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(UpdateError::Network("the download stopped unexpectedly".into())),
             };
             let version = version.clone();
-            self.updates.reveal |= self.dialog == Some(Dialog::Preferences);
             match result {
                 Ok(path) => {
                     self.updates.fetch = Fetch::Ready { version, path };
@@ -588,7 +600,6 @@ impl PdfCraftApp {
                 Some(UpdateInstaller { download: Arc::new(move |_, _| Err(unavailable())), launch: Arc::new(move |_| Err(unavailable())) });
         }
         self.updates.fetch = Fetch::Idle;
-        self.updates.reveal = true;
         self.updates.check = match value {
             "idle" => Check::Idle,
             "up-to-date" => Check::Done(Ok(Release { version: format!("v{APP_VERSION}"), ..release() })),
@@ -736,7 +747,7 @@ fn auto_toggle(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &theme::Tokens) {
     if cfg!(target_arch = "wasm32") {
         return;
     }
-    if ui.add(widgets::checkbox(&mut app.updates.auto, tl!("Check for updates automatically"))).changed() {
+    if ui.add(widgets::checkbox(&mut app.update_check_at_start, tl!("Check for updates automatically"))).changed() {
         app.save_requested = true;
     }
     ui.label(
@@ -748,15 +759,21 @@ fn auto_toggle(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &theme::Tokens) {
     );
 }
 
-/// Preferences ▸ Updates.
-pub(crate) fn preferences_section(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &theme::Tokens) {
-    ui.label(egui::RichText::new(tl!("Updates")).font(theme::semibold(13.0)));
+/// The Updates dialog (Help ▸ Check for updates).
+pub(crate) fn dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
+    if !app.updates.open {
+        return;
+    }
+    let t = theme::Tokens::get(ctx);
+    let mut close = false;
     let mut action = None;
-    let mut status_action = None;
-    let frame = egui::Frame::new().fill(t.hover).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        // The button follows the version: a right-aligned layout here would take the height the
-        // Preferences scroll area offers, and grow it frame after frame.
+    let modal = widgets::show_modal(ctx, "updates", |ui| {
+        ui.set_width(460.0);
+        ui.horizontal(|ui| {
+            widgets::app_icon(ui, 22.0);
+            ui.label(egui::RichText::new(tl!("Check for updates")).font(theme::semibold(16.0)));
+        });
+        ui.add_space(8.0);
         let busy = matches!(app.updates.check, Check::Running { .. }) || matches!(app.updates.fetch, Fetch::Running { .. });
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(tl!("Current version")).color(t.text_muted));
@@ -766,39 +783,13 @@ pub(crate) fn preferences_section(ui: &mut egui::Ui, app: &mut PdfCraftApp, t: &
                 action = Some(Action::Check);
             }
         });
-        auto_toggle(ui, app, t);
         ui.add_space(6.0);
         if !matches!((&app.updates.check, &app.updates.fetch), (Check::Idle, Fetch::Idle)) {
-            status_action = status(ui, app, t);
+            if let Some(a) = status(ui, app, &t) {
+                action = Some(a);
+            }
+            ui.add_space(10.0);
         }
-    });
-    if std::mem::take(&mut app.updates.reveal) {
-        ui.scroll_to_rect(frame.response.rect, Some(Align::Max));
-    }
-    if let Some(a) = status_action.or(action) {
-        act(app, a);
-        // A download's progress or an install's outcome shows below: keep it in view.
-        app.updates.reveal = true;
-    }
-}
-
-/// The Updates dialog (Help ▸ Check for updates).
-pub(crate) fn dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
-    if !app.updates.open {
-        return;
-    }
-    let t = theme::Tokens::get(ctx);
-    let mut close = false;
-    let mut action = None;
-    let modal = crate::widgets::show_modal(ctx, "updates", |ui| {
-        ui.set_width(460.0);
-        ui.horizontal(|ui| {
-            ui.add(crate::icons::image("cloud", 22.0, t.accent));
-            ui.label(egui::RichText::new(tl!("Check for updates")).font(theme::semibold(16.0)));
-        });
-        ui.add_space(8.0);
-        action = status(ui, app, &t);
-        ui.add_space(10.0);
         auto_toggle(ui, app, &t);
         ui.add_space(12.0);
         let offered = matches!(&app.updates.check, Check::Done(Ok(r)) if is_newer(&r.version, APP_VERSION));
@@ -826,16 +817,15 @@ pub(crate) fn dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
 /// Print's, a password, the language question…) to close first.
 pub(crate) fn notice(app: &mut PdfCraftApp, ctx: &egui::Context) {
     let Some(release) = app.updates.notice.clone() else { return };
-    if app.other_modal_open() {
+    if app.modal_open() || app.palette_open {
         return;
     }
-    let t = theme::Tokens::get(ctx);
     let installs = app.update_installer.is_some() && release.installer.is_some() && !cfg!(target_arch = "wasm32");
     let (mut download, mut later, mut skip) = (false, false, false);
-    let modal = crate::widgets::show_modal(ctx, "update-notice", |ui| {
+    let modal = widgets::show_modal(ctx, "update-notice", |ui| {
         ui.set_width(420.0);
         ui.horizontal(|ui| {
-            ui.add(crate::icons::image("cloud", 22.0, t.accent));
+            widgets::app_icon(ui, 22.0);
             ui.label(
                 egui::RichText::new(crate::i18n::fmt(&crate::branded(tl!("PdfCraft {v} is available.")), &[("v", plain(&release.version))]))
                     .font(theme::semibold(16.0)),

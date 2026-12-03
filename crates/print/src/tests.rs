@@ -1735,10 +1735,11 @@ fn a_selected_area_prints_alone_fitted_or_at_actual_size() {
     assert_eq!(fit.len(), 1);
     let pl = fit[0].placed[0];
     assert_eq!(pl.clip, area, "clipped to the area");
-    // A landscape area on Auto takes a landscape sheet and fills its width inside the margin.
+    // A landscape area on Auto takes a landscape sheet and fills its width (PeDeeFe's Fit keeps
+    // no margin).
     assert_eq!(fit[0].size, (792.0, 612.0));
     let s = pl.matrix.0[0];
-    assert!(close(s, (792.0 - 2.0 * MARGIN) / 100.0), "{s}");
+    assert!(close(s, 792.0 / 100.0), "{s}");
     // The area's own corner lands where a page of its size would: centred on the sheet.
     let (x, y) = (pl.matrix.0[0] * area[0] + pl.matrix.0[4], pl.matrix.0[3] * area[1] + pl.matrix.0[5]);
     assert!(close(x, (792.0 - 100.0 * s) / 2.0) && close(y, (612.0 - 50.0 * s) / 2.0), "{x} {y}");

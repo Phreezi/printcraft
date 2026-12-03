@@ -1,7 +1,7 @@
 # PeDeeFe test builds: run by hand (Actions ▸ Test build ▸ Run workflow, on the branch to build)
 # once a batch of changes is ready, it builds the Windows x64 installer (and the portable zip) and
 # publishes them as a GitHub Release of this repository, so the batch can be installed and tried on
-# a PC. Pushes alone only run CI. Help ▸ Check for updates and Preferences ▸ Updates
+# a PC. Pushes alone only run CI. Help ▸ Check for updates and the question at start
 # in the app read these releases (crates/ui-egui/src/updates.rs) and, on Windows, download the MSI
 # and install it, after checking it against the release's SHA256SUMS (apps/pdfcraft/src/updates.rs):
 # every release must carry that file, or the app refuses to install from it.
@@ -166,6 +166,9 @@ jobs:
   publish:
     name: Publish the test release
     needs: [windows, macos]
+    # The Windows build is what updates need; the macOS app joins the release when its runner
+    # came (macOS runners are sometimes not available at all).
+    if: always() && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -179,6 +182,7 @@ jobs:
           name: pedeefe-windows-x64
           path: artifacts
       - uses: actions/download-artifact@v4
+        if: needs.macos.result == 'success'
         with:
           name: pedeefe-macos
           path: artifacts
@@ -194,7 +198,7 @@ jobs:
           tag="v$VERSION"
           notes="Test build of \`$GITHUB_REF_NAME\` at $GITHUB_SHA.
 
-          Download \`pedeefe-$VERSION-windows-x64.msi\` and run it: it installs PeDeeFe (or replaces an earlier test build) next to any official PdfCraft. The build is unsigned, so Windows SmartScreen may ask: choose *More info ▸ Run anyway*. The portable zip needs no installation. On a Mac, open \`pedeefe-$VERSION-macos-universal.dmg\` and drag PeDeeFe to Applications; the build is not notarized, so the first time right-click PeDeeFe ▸ Open (or System Settings ▸ Privacy & Security ▸ Open Anyway). An installed PeDeeFe can also update itself: *Preferences ▸ Updates ▸ Download and install* (it checks the file against \`SHA256SUMS\`)."
+          Download \`pedeefe-$VERSION-windows-x64.msi\` and run it: it installs PeDeeFe (or replaces an earlier test build) next to any official PdfCraft. The build is unsigned, so Windows SmartScreen may ask: choose *More info ▸ Run anyway*. The portable zip needs no installation. On a Mac, open \`pedeefe-$VERSION-macos-universal.dmg\` and drag PeDeeFe to Applications; the build is not notarized, so the first time right-click PeDeeFe ▸ Open (or System Settings ▸ Privacy & Security ▸ Open Anyway). An installed PeDeeFe can also update itself: *Help ▸ Check for updates ▸ Download and install*, or the question at start (it checks the file against \`SHA256SUMS\`)."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" --clobber -- *
           else

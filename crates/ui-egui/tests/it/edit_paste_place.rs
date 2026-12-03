@@ -1,9 +1,41 @@
 //! PeDeeFe: where Edit text & images pastes, what a click takes when a picture lies over a
 //! paragraph, and a click off the pages. Synthetic text and pictures only.
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use craft::platform::clipboard::{BITMAP, Clipboard, ClipboardBackend, ClipboardError, ClipboardImage, Flavor};
 use egui::{Modifiers, Pos2};
 use egui_kittest::Harness;
 use pdfcraft_engine::{Edit, ImageEdit, PageImage};
-use pdfcraft_ui_egui::{Clip, PdfCraftApp};
+use pdfcraft_ui_egui::{AppServices, PdfCraftApp};
+
+/// A system clipboard holding a picture the test puts there (or nothing).
+#[derive(Clone, Default)]
+struct PictureClipboard(Arc<Mutex<Option<ClipboardImage>>>);
+
+impl PictureClipboard {
+    fn put(&self, image: Option<ClipboardImage>) {
+        *self.0.lock().unwrap() = image;
+    }
+}
+
+impl ClipboardBackend for PictureClipboard {
+    fn write(&mut self, _flavors: &[Flavor]) -> Result<usize, ClipboardError> {
+        Ok(0)
+    }
+    fn read(&mut self, _mimes: &[&str], _limit: u64) -> Result<Option<Flavor>, ClipboardError> {
+        Ok(None)
+    }
+    fn read_image(&mut self, _limit: u64) -> Result<Option<ClipboardImage>, ClipboardError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn read_files(&mut self, _limit: usize) -> Result<Option<Vec<PathBuf>>, ClipboardError> {
+        Ok(None)
+    }
+    fn has(&mut self, mimes: &[&str]) -> bool {
+        mimes.contains(&BITMAP) && self.0.lock().unwrap().is_some()
+    }
+}
 
 /// A 400 × 500 page with one long paragraph (eight lines of Helvetica from y 430 down).
 fn paragraph_pdf() -> Vec<u8> {
@@ -32,18 +64,24 @@ fn paragraph_pdf() -> Vec<u8> {
     out
 }
 
-fn harness() -> Harness<'static, PdfCraftApp> {
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
-        app.system_clipboard = false;
-        app.open_bytes("paragraph.pdf", None, paragraph_pdf()).unwrap();
-        app.set_option("zoom", "100").unwrap();
-        assert!(app.execute("edit.edit_text"));
+fn harness() -> (Harness<'static, PdfCraftApp>, PictureClipboard) {
+    let clipboard = PictureClipboard::default();
+    let held = clipboard.clone();
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let wake = craft::host::Wake::none();
+        let (intake, _) = craft::platform::open::FileIntake::new(wake.clone());
+        let watch = craft::platform::watch::FileWatch::new(wake.clone()).inline();
+        let services = AppServices::new(wake, Clipboard::new(held), None, None, intake, watch);
+        let mut app = PdfCraftApp::with_host(crate::support::host(), services);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_bytes(&egui::Context::default(), "paragraph.pdf", None, paragraph_pdf()).unwrap();
+        app.set_option(&egui::Context::default(), "zoom", "100").unwrap();
+        assert!(app.execute(&egui::Context::default(), "edit.edit_text"));
         app
     });
     crate::support::settle(&mut h);
-    h
+    (h, clipboard)
 }
 
 /// The screen point of page point (`x`, `y`), from the page's top-left corner as shown.
@@ -77,8 +115,8 @@ fn paste_at(h: &mut Harness<'static, PdfCraftApp>, p: Pos2) {
     h.run_steps(3);
 }
 
-fn green(w: usize, h: usize) -> Clip {
-    Clip::Image { width: w, height: h, rgba: [40u8, 200, 90, 255].repeat(w * h) }
+fn green(w: u32, h: u32) -> ClipboardImage {
+    ClipboardImage { width: w, height: h, rgba: [40u8, 200, 90, 255].repeat((w * h) as usize) }
 }
 
 fn centre(r: [f64; 4]) -> (f64, f64) {
@@ -89,18 +127,18 @@ fn centre(r: [f64; 4]) -> (f64, f64) {
 /// the page's edge it moves onto the page, whole, where it can be edited.
 #[test]
 fn command_v_pastes_a_picture_centred_on_the_pointer_and_keeps_it_on_the_page() {
-    let mut h = harness();
-    h.state_mut().clipboard_override = Some(green(40, 20));
+    let (mut h, clipboard) = harness();
+    clipboard.put(Some(green(40, 20)));
     let p = at(&h, 300.0, 100.0);
     paste_at(&mut h, p);
     let pasted = images(&h);
     assert_eq!(pasted.len(), 1, "pasted");
     let (cx, cy) = centre(pasted[0].rect);
     assert!((cx - 300.0).abs() < 1.5 && (cy - 400.0).abs() < 1.5, "centred on the pointer (300, 400 up): {:?}", pasted[0].rect);
-    assert!(h.state().views[0].image_selection.is_some(), "and selected");
+    assert!(h.state().views[0].session.image_selection.is_some(), "and selected");
 
     // At the page's bottom-right corner it stays on the page.
-    h.state_mut().clipboard_override = Some(green(40, 20));
+    clipboard.put(Some(green(40, 20)));
     let p = at(&h, 399.0, 499.0);
     paste_at(&mut h, p);
     let pasted = images(&h);
@@ -113,8 +151,8 @@ fn command_v_pastes_a_picture_centred_on_the_pointer_and_keeps_it_on_the_page() 
 /// A picture copied with Copy Image after it was resized pastes at the size it was resized to.
 #[test]
 fn a_copied_picture_pastes_at_the_size_it_shows() {
-    let mut h = harness();
-    h.state_mut().clipboard_override = Some(green(40, 20));
+    let (mut h, clipboard) = harness();
+    clipboard.put(Some(green(40, 20)));
     let p = at(&h, 100.0, 300.0);
     paste_at(&mut h, p);
     assert_eq!(images(&h).len(), 1);
@@ -122,8 +160,10 @@ fn a_copied_picture_pastes_at_the_size_it_shows() {
     let id = h.state().views[0].id;
     h.state_mut().session.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Move([20.0, 40.0, 220.0, 140.0]) }).unwrap();
     h.run_steps(3);
-    h.state_mut().clipboard_override = None;
+    clipboard.put(None);
     assert!(h.state_mut().copy_page_image(0, 0));
+    // What Copy Image put on the system clipboard: the picture's own pixels.
+    clipboard.put(Some(green(40, 20)));
     let p = at(&h, 250.0, 150.0);
     paste_at(&mut h, p);
     let pasted = images(&h);
@@ -137,9 +177,9 @@ fn a_copied_picture_pastes_at_the_size_it_shows() {
 /// The page menu's Paste puts the picture's top-left corner where the menu opened.
 #[test]
 fn paste_from_the_page_menu_puts_the_top_left_corner_at_the_point() {
-    let mut h = harness();
-    h.state_mut().clipboard_override = Some(green(60, 40));
-    assert!(h.state_mut().paste_image_at(0, [120.0, 180.0]));
+    let (mut h, clipboard) = harness();
+    clipboard.put(Some(green(60, 40)));
+    assert!(h.state_mut().paste_image_at(&egui::Context::default(), 0, [120.0, 180.0]));
     let r = images(&h)[0].rect;
     assert!((r[0] - 120.0).abs() < 1.0 && (r[3] - 180.0).abs() < 1.0, "top-left corner at (120, 180): {r:?}");
     assert!(((r[2] - r[0]) - 60.0).abs() < 1.0 && ((r[3] - r[1]) - 40.0).abs() < 1.0, "{r:?}");
@@ -149,8 +189,8 @@ fn paste_from_the_page_menu_puts_the_top_left_corner_at_the_point() {
 /// moves, rather than the paragraph opening for typing under it.
 #[test]
 fn a_picture_over_a_long_paragraph_takes_the_click() {
-    let mut h = harness();
-    h.state_mut().clipboard_override = Some(green(40, 20));
+    let (mut h, clipboard) = harness();
+    clipboard.put(Some(green(40, 20)));
     // Over the paragraph's second and third lines.
     let p = at(&h, 120.0, 92.0);
     paste_at(&mut h, p);
@@ -158,28 +198,28 @@ fn a_picture_over_a_long_paragraph_takes_the_click() {
     // Nothing selected, then a click on the picture.
     let off = at(&h, -60.0, 250.0);
     click(&mut h, off);
-    assert!(h.state().views[0].image_selection.is_none() && h.state().views[0].line_editor.is_none());
+    assert!(h.state().views[0].session.image_selection.is_none() && h.state().views[0].session.line_editor.is_none());
     click(&mut h, p);
-    assert!(h.state().views[0].line_editor.is_none(), "the paragraph under the picture stays closed");
-    assert_eq!(h.state().views[0].image_selection.as_ref().map(|s| s.index), Some(0), "the picture is selected");
+    assert!(h.state().views[0].session.line_editor.is_none(), "the paragraph under the picture stays closed");
+    assert_eq!(h.state().views[0].session.image_selection.as_ref().map(|s| s.index), Some(0), "the picture is selected");
     // Off the picture, on the paragraph: the paragraph opens instead.
     let text = at(&h, 250.0, 120.0);
     click(&mut h, text);
-    assert!(h.state().views[0].line_editor.is_some(), "the paragraph opens");
-    assert!(h.state().views[0].image_selection.is_none(), "and the picture lets go");
+    assert!(h.state().views[0].session.line_editor.is_some(), "the paragraph opens");
+    assert!(h.state().views[0].session.image_selection.is_none(), "and the picture lets go");
 }
 
 /// A click off the page (the grey beside it) lets go of what is selected.
 #[test]
 fn a_click_off_the_page_lets_go_of_the_selection() {
-    let mut h = harness();
-    h.state_mut().clipboard_override = Some(green(40, 20));
+    let (mut h, clipboard) = harness();
+    clipboard.put(Some(green(40, 20)));
     let p = at(&h, 300.0, 300.0);
     paste_at(&mut h, p);
-    assert!(h.state().views[0].image_selection.is_some(), "the pasted picture is selected");
+    assert!(h.state().views[0].session.image_selection.is_some(), "the pasted picture is selected");
     let off = at(&h, -60.0, 250.0);
     assert!(!h.state().views[0].page_screen_rect(0).unwrap().contains(off), "beside the page");
     click(&mut h, off);
-    assert!(h.state().views[0].image_selection.is_none(), "nothing selected");
-    assert!(h.state().views[0].edit_selection.is_none());
+    assert!(h.state().views[0].session.image_selection.is_none(), "nothing selected");
+    assert_eq!(h.state().views[0].selected_object_count(), 0);
 }

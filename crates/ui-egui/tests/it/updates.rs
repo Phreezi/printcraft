@@ -8,8 +8,24 @@ use std::sync::{Arc, Mutex};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use pdfcraft_ui_egui::PdfCraftApp;
+use pdfcraft_ui_egui::settings::PdfCraftSettings;
 use pdfcraft_ui_egui::updates::{Asset, Release, UpdateError, UpdateInstaller, UpdateSource, is_newer};
-use pdfcraft_ui_egui::{CloseRequest, PdfCraftApp};
+
+use crate::support::AppHarness;
+
+/// The saved settings with these update preferences (as `{"auto": …}` JSON).
+fn with_updates(json: &str, auto: Option<bool>) -> PdfCraftSettings {
+    let mut s = PdfCraftSettings::default();
+    s.print.pedeefe_updates = Some(json.to_string());
+    s.layout.update_check_at_start = auto;
+    s
+}
+
+/// The update preferences in saved settings.
+fn updates_of(s: &PdfCraftSettings) -> serde_json::Value {
+    s.print.pedeefe_updates.as_deref().and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default()
+}
 
 const PAGE: &str = "https://github.com/Phreezi/printcraft/releases";
 
@@ -32,9 +48,10 @@ fn source(answer: Result<&str, &str>) -> UpdateSource {
 }
 
 fn harness(answer: Result<&str, &str>) -> Harness<'static, PdfCraftApp> {
-    Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
+    Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.update_source = Some(source(answer));
         app
     })
@@ -86,7 +103,7 @@ fn versions_compare_by_number() {
 #[test]
 fn a_newer_release_is_offered_for_download() {
     let mut h = harness(Ok("v99.0.0"));
-    h.state_mut().execute("help.check_updates");
+    h.execute("help.check_updates");
     settle(&mut h);
     h.get_by_label_contains("PeDeeFe 99.0.0 is available");
     // No installer here (other systems): the release page offers the download.
@@ -100,13 +117,13 @@ fn a_newer_release_is_offered_for_download() {
 #[test]
 fn an_up_to_date_or_failed_check_says_so() {
     let mut h = harness(Ok(concat!("v", env!("CARGO_PKG_VERSION"))));
-    h.state_mut().execute("help.check_updates");
+    h.execute("help.check_updates");
     settle(&mut h);
     h.get_by_label_contains("You're using the latest version");
     assert!(h.query_by_label("Download").is_none());
 
     let mut h = harness(Err("couldn't reach GitHub"));
-    h.state_mut().execute("help.check_updates");
+    h.execute("help.check_updates");
     settle(&mut h);
     h.get_by_label_contains("Couldn't check for updates. Check that you're connected to the internet");
     h.get_by_label("couldn't reach GitHub");
@@ -130,9 +147,10 @@ fn counted(answer: &'static str) -> (UpdateSource, Arc<AtomicUsize>) {
 #[test]
 fn the_automatic_check_offers_a_newer_version_at_every_start() {
     let (src, calls) = counted("v99.0.0");
-    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.update_source = Some(src);
         app
     });
@@ -156,14 +174,15 @@ fn the_automatic_check_offers_a_newer_version_at_every_start() {
     assert!(!h.state_mut().start_automatic_update_check(t + 60));
 
     // The next start (a minute later) asks and offers it again.
-    let saved = h.state().persist();
-    let start = |saved: &str| {
+    let saved = h.state().settings_snapshot();
+    let start = |saved: &PdfCraftSettings| {
         let (src, calls) = counted("v99.0.0");
-        let saved = saved.to_string();
-        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_cc| {
-            let mut app = PdfCraftApp::new();
-            app.restore(&saved);
-            app.set_option("language", "en").unwrap();
+        let saved = saved.clone();
+        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            let mut app = crate::control::new_app();
+            app.apply_settings(&saved);
+            app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.update_source = Some(src);
             app
         });
@@ -179,46 +198,47 @@ fn the_automatic_check_offers_a_newer_version_at_every_start() {
     next.get_by_label("Don't remind me again").click();
     next.run_steps(3);
     assert!(next.state().update_notice().is_none());
-    let saved = next.state().persist();
+    let saved = next.state().settings_snapshot();
     let quiet = start(&saved);
     assert!(quiet.state().update_notice().is_none(), "the dismissed version stays quiet");
     // A newer one than that is offered again.
-    let mut later = PdfCraftApp::new();
-    later.restore(&saved);
+    let mut later = crate::control::new_app();
+    later.apply_settings(&saved);
     later.update_source = Some(counted("v99.1.0").0);
     assert!(later.start_automatic_update_check(t));
 
     // Turned off: never.
-    let mut off = PdfCraftApp::new();
-    off.restore(r#"{"updates": {"auto": false, "last_check": 0}}"#);
+    let mut off = crate::control::new_app();
+    off.apply_settings(&with_updates(r#"{"last_check": 0}"#, Some(false)));
     off.update_source = Some(counted("v99.0.0").0);
     assert!(!off.auto_update_check());
     assert!(!off.start_automatic_update_check(t));
     // Malformed settings keep the defaults.
-    let mut odd = PdfCraftApp::new();
-    odd.restore(r#"{"updates": {"auto": "yes", "last_check": -5, "skipped": 7}}"#);
+    let mut odd = crate::control::new_app();
+    odd.apply_settings(&with_updates(r#"{"auto": "yes", "last_check": -5, "skipped": 7}"#, None));
     assert!(odd.auto_update_check());
     // Without a source (the web build) nothing is asked.
-    assert!(!PdfCraftApp::new().start_automatic_update_check(t));
+    assert!(!crate::control::new_app().start_automatic_update_check(t));
 }
 
 /// The window waits for a dialog to close (Quick Print's, Preferences…).
 #[test]
 fn the_update_window_waits_for_a_dialog() {
     let (src, _) = counted("v99.0.0");
-    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
-        app.set_option("language", "en").unwrap();
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.update_source = Some(src);
         app
     });
     h.run_steps(2);
-    assert!(h.state_mut().execute("app.preferences"));
+    assert!(h.execute("app.preferences"));
     h.run_steps(2);
     assert!(h.state_mut().start_automatic_update_check(1_800_000_000));
     wait(&mut h, |h| h.state().update_notice().is_some());
     assert!(h.query_by_label("Don't remind me again").is_none(), "not over a dialog");
-    h.state_mut().dialog = None;
+    h.set_option("dialog", "none").unwrap();
     h.run_steps(3);
     h.get_by_label("Don't remind me again");
 }
@@ -253,12 +273,13 @@ fn installing(download: DownloadStep, launch_ok: bool, dirty: bool) -> (Harness<
     let calls = Arc::new(Mutex::new(Calls::default()));
     let (dc, lc) = (calls.clone(), calls.clone());
     let download = Arc::new(download);
-    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
         if dirty {
-            app.open_bytes("doc.pdf", None, fixture()).expect("fixture opens");
-            app.views[0].select_pages(&[0]);
-            app.apply_edit(pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 });
+            let ctx = egui::Context::default();
+            app.open_bytes(&ctx, "doc.pdf", None, fixture()).expect("fixture opens");
+            app.apply_edit(&ctx, pdfcraft_engine::Edit::RotatePages { pages: vec![0], degrees: 90 });
         }
         app.update_source = Some(Arc::new(|| Ok(release("v99.0.0", true))));
         let download = download.clone();
@@ -273,7 +294,7 @@ fn installing(download: DownloadStep, launch_ok: bool, dirty: bool) -> (Harness<
                 if launch_ok { Ok(()) } else { Err(UpdateError::Launch("PowerShell is missing".into())) }
             }),
         });
-        app.set_option("dialog", "updates").unwrap();
+        app.set_option(&egui::Context::default(), "dialog", "updates").unwrap();
         app
     });
     h.run_steps(3);
@@ -309,6 +330,12 @@ fn root_close_sent(h: &Harness<'static, PdfCraftApp>) -> bool {
     h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)))
 }
 
+/// Run frames until the quit asks about unsaved changes; `false` if it never does.
+fn ask_to_save(h: &mut Harness<'static, PdfCraftApp>) -> bool {
+    wait(h, |h| h.query_all_by_label_contains("Save changes to").next().is_some());
+    h.query_all_by_label_contains("Save changes to").next().is_some()
+}
+
 /// Run frames one at a time until the app asks to close; `false` if it never does.
 fn wait_for_close(h: &mut Harness<'static, PdfCraftApp>) -> bool {
     for _ in 0..400 {
@@ -324,27 +351,26 @@ fn wait_for_close(h: &mut Harness<'static, PdfCraftApp>) -> bool {
 #[test]
 fn preferences_show_the_version_the_switch_and_the_check() {
     let (src, calls) = counted(concat!("v", env!("CARGO_PKG_VERSION")));
-    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |_cc| {
-        let mut app = PdfCraftApp::new();
+    let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
         app.update_source = Some(src);
-        app.set_option("dialog", "updates").unwrap();
+        app.set_option(&egui::Context::default(), "dialog", "updates").unwrap();
         app
     });
     h.run_steps(3);
-    h.get_by_label("Updates");
     h.get_by_label("Current version");
     h.get_by_label(pdfcraft_ui_egui::updates::APP_VERSION);
     // Up to date.
     h.get_by_label("Check now").click();
     wait(&mut h, |h| h.query_by_label_contains("You're using the latest version").is_some());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(h.state().dialog, Some(pdfcraft_ui_egui::Dialog::Preferences), "checking from Preferences stays there");
+    h.get_by_label("Check now");
     // The switch is remembered.
     h.get_by_label("Check for updates automatically").click();
     h.run_steps(2);
     assert!(!h.state().auto_update_check());
-    let saved: serde_json::Value = serde_json::from_str(&h.state().persist()).unwrap();
-    assert_eq!(saved["updates"]["auto"], false);
+    assert_eq!(h.state().settings_snapshot().layout.update_check_at_start, Some(false));
 }
 
 #[test]
@@ -406,7 +432,7 @@ fn a_verified_download_installs_after_the_app_closes() {
     let (mut h, calls) = installing(Box::new(move |_| Ok(path.clone())), true, false);
     h.get_by_label("Download and install").click();
     assert!(wait_for_close(&mut h), "the app closes to install");
-    assert_eq!(h.state().dialog, None, "Preferences closed");
+    assert!(h.query_by_label("Check now").is_none(), "the Updates window closed");
     assert!(calls.lock().unwrap().launched.is_empty(), "the installer starts only as the app closes");
     close_root(&mut h);
     h.step();
@@ -430,13 +456,13 @@ fn the_files_open_before_an_update_open_again_after_it() {
         .collect();
     let (mut h, calls) = installing(Box::new(|_| Ok(PathBuf::from("pedeefe-99.0.0-windows-x64.msi"))), true, false);
     // Files open once no dialog is in front (Preferences is opened again below).
-    h.state_mut().dialog = None;
+    h.set_option("dialog", "none").unwrap();
     for f in &files {
         h.state_mut().open_path(f);
     }
     // Files open on a worker thread.
     wait(&mut h, |h| h.state().views.len() == 2);
-    h.state_mut().set_option("dialog", "updates").unwrap();
+    h.set_option("dialog", "updates").unwrap();
     h.run_steps(3);
     assert_eq!(h.state().views.len(), 2);
     h.state_mut().active = Some(0);
@@ -447,21 +473,30 @@ fn the_files_open_before_an_update_open_again_after_it() {
     close_root(&mut h);
     h.step();
     assert_eq!(calls.lock().unwrap().launched.len(), 1, "the installer started");
-    let settings = h.state().persist();
+    let settings = h.state().settings_snapshot();
 
     let paths = |app: &PdfCraftApp| -> Vec<String> {
         app.views.iter().map(|v| app.session.get(v.id).and_then(|d| d.path.clone()).unwrap_or_default()).collect()
     };
-    let mut next = PdfCraftApp::new();
-    next.restore(&settings);
-    next.reopen_last_files(&[]);
-    assert_eq!(paths(&next), files, "the new version opens the same files");
-    assert_eq!(next.active, Some(0), "with the same tab in front");
+    // A start on `settings`, reopening the last files as the desktop app does; files open on a
+    // worker thread.
+    let start = |settings: PdfCraftSettings, expect: usize| {
+        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            let mut app = crate::control::new_app();
+            app.apply_settings(&settings);
+            app.reopen_last_files(&[]);
+            app
+        });
+        wait(&mut h, |h| h.state().views.len() >= expect);
+        h
+    };
+    let next = start(settings, 2);
+    assert_eq!(paths(next.state()), files, "the new version opens the same files");
+    assert_eq!(next.state().active, Some(0), "with the same tab in front");
     // Once: the start after that follows the preference (off) again.
-    let mut after = PdfCraftApp::new();
-    after.restore(&next.persist());
-    after.reopen_last_files(&[]);
-    assert!(after.views.is_empty(), "a normal start reopens nothing");
+    let after = start(next.state().settings_snapshot(), 0);
+    assert!(after.state().views.is_empty(), "a normal start reopens nothing");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -470,14 +505,13 @@ fn the_files_open_before_an_update_open_again_after_it() {
 fn a_cancelled_update_close_does_not_reopen_files_later() {
     let (mut h, _calls) = installing(Box::new(|_| Ok(PathBuf::from("x.msi"))), true, true);
     h.get_by_label("Download and install").click();
-    assert!(wait_for_close(&mut h));
-    close_root(&mut h);
-    h.run_steps(3);
+    // Unsaved changes: the quit asks first, before the window closes.
+    assert!(ask_to_save(&mut h));
     h.get_by_label("Cancel").click();
     h.run_steps(3);
-    let settings: serde_json::Value = serde_json::from_str(&h.state().persist()).unwrap();
-    assert_eq!(settings["updates"]["resume"], false);
-    assert!(settings["last_session"].is_null(), "nothing kept with the preference off");
+    let settings = h.state().settings_snapshot();
+    assert_eq!(updates_of(&settings)["resume"], false);
+    assert!(settings.session.last_session.is_none(), "nothing kept with the preference off");
 }
 
 #[test]
@@ -486,27 +520,22 @@ fn unsaved_changes_are_asked_about_and_cancelling_keeps_the_update_ready() {
     let path = msi.clone();
     let (mut h, calls) = installing(Box::new(move |_| Ok(path.clone())), true, true);
     h.get_by_label("Download and install").click();
-    assert!(wait_for_close(&mut h));
-    close_root(&mut h);
-    h.run_steps(3);
-    h.get_by_label_contains("Save changes to “doc.pdf”");
+    assert!(ask_to_save(&mut h), "the quit asks about the unsaved changes first");
+    assert!(h.query_all_by_label_contains("Save changes to “doc.pdf”").next().is_some());
     h.get_by_label("Cancel").click();
     h.run_steps(3);
     assert!(calls.lock().unwrap().launched.is_empty(), "cancelled: nothing installs");
     assert_eq!(h.state().views.len(), 1, "the document stays open");
     h.get_by_label_contains("The update wasn't installed");
-    // Preferences offers to install the downloaded update.
-    h.state_mut().set_option("dialog", "preferences").unwrap();
+    // The Updates window offers to install the downloaded update.
+    h.set_option("dialog", "updates").unwrap();
     h.run_steps(3);
     h.get_by_label_contains("PeDeeFe 99.0.0 is downloaded and verified");
     h.get_by_label("Install and restart").click();
-    assert!(wait_for_close(&mut h));
-    close_root(&mut h);
-    h.run_steps(3);
+    assert!(ask_to_save(&mut h));
     h.get_by_label("Don't save").click();
-    h.run_steps(3);
-    assert_eq!(h.state().close_request, None::<CloseRequest>);
-    // The quit goes ahead once the document is closed: the next close starts the installer.
+    // The quit goes ahead once the document is closed: the window closes and the installer starts.
+    assert!(wait_for_close(&mut h));
     close_root(&mut h);
     h.step();
     assert_eq!(calls.lock().unwrap().launched, vec![msi]);
@@ -527,10 +556,11 @@ fn an_installer_that_cannot_start_cancels_the_close_and_says_why() {
 #[test]
 fn the_screenshot_states_render() {
     for state in ["idle", "up-to-date", "available", "downloading", "ready", "failed", "error"] {
-        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |_cc| {
-            let mut app = PdfCraftApp::new();
-            app.set_option("dialog", "updates").unwrap();
-            app.set_option("update-state", state).unwrap();
+        let mut h = Harness::builder().with_size(egui::vec2(1200.0, 900.0)).build_eframe(move |cc| {
+            crate::support::install_runtime(&cc.egui_ctx);
+            let mut app = crate::control::new_app();
+            app.set_option(&egui::Context::default(), "dialog", "updates").unwrap();
+            app.set_option(&egui::Context::default(), "update-state", state).unwrap();
             app
         });
         h.run_steps(3);
@@ -546,5 +576,5 @@ fn the_screenshot_states_render() {
         };
         assert!(h.query_by_label_contains(marker).is_some(), "{state}: {marker}");
     }
-    assert!(PdfCraftApp::new().set_option("update-state", "bogus").is_err());
+    assert!(crate::control::new_app().set_option(&egui::Context::default(), "update-state", "bogus").is_err());
 }

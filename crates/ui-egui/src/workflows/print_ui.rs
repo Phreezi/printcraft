@@ -34,8 +34,12 @@
 use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
 use pdfcraft_engine::print::{self, A3, A4, Binding, BookletSubset, Content, Layout, Orientation, PageOrder, SizeMode, Subset, spool};
 
-use crate::theme::{self, Tokens};
-use crate::{PdfCraftApp, widgets};
+use craft::ui::contract::{Bind, Entry, Show as _};
+use craft::ui::pickers::Select;
+
+use crate::PdfCraftApp;
+use crate::pedeefe_kit::theme::{self, Tokens};
+use crate::pedeefe_kit::widgets;
 
 /// The papers the dialog offers (PeDeeFe prints on A4 or A3), A4 first and by default.
 pub const PAPER_CHOICES: [(&str, (f64, f64)); 2] = [("A4", A4), ("A3", A3)];
@@ -576,13 +580,15 @@ pub(crate) struct PrintJobs {
     listing: Option<std::sync::mpsc::Receiver<Vec<spool::Printer>>>,
     #[cfg(not(target_arch = "wasm32"))]
     running: Vec<(String, std::sync::mpsc::Receiver<Result<String, String>>)>,
+    /// The device pixels per point the preview showed each page at on the last frame.
+    pub(crate) preview_scales: std::collections::HashMap<usize, f32>,
 }
 
 impl PdfCraftApp {
     pub fn open_print(&mut self) {
         let Some((i, id)) = self.active_ids() else { return };
-        let current = self.views[i].current;
-        let selected: Vec<usize> = self.views[i].selected.iter().copied().collect();
+        let current = self.views[i].current();
+        let selected: Vec<usize> = self.views[i].selected.items.clone();
         let mut keep = std::mem::take(&mut self.print_draft);
         // Which pages to print belongs to the document it was chosen for: another one starts at
         // All, with an empty range (printing pages 1-2 of one file doesn't carry over to the next,
@@ -616,7 +622,7 @@ impl PdfCraftApp {
             ..keep
         };
         self.list_printers();
-        self.dialog = Some(crate::Dialog::Print);
+        self.print_open = true;
     }
 
     /// Fetch the printer list: in the background with the app's [`PrinterSource`] (on Windows it
@@ -703,7 +709,8 @@ impl PdfCraftApp {
     /// the user has chosen where.
     pub fn print_now(&mut self) -> bool {
         // What's typed in a form field is part of what's printed (#166).
-        if !self.commit_form_typing() {
+        let ctx = self.ctx.clone().unwrap_or_default();
+        if !self.commit_form_typing(&ctx) {
             return false;
         }
         let Some((_, id)) = self.active_ids() else { return false };
@@ -777,26 +784,17 @@ impl PdfCraftApp {
     /// is showing.
     #[cfg(not(target_arch = "wasm32"))]
     fn save_print_pdf(&mut self, name: &str, bytes: Vec<u8>) -> bool {
-        let write = move |app: &mut Self, path: std::path::PathBuf| match crate::editing::write_atomically(&path.to_string_lossy(), &bytes) {
-            Ok(()) => {
-                app.notify_fmt("Saved the print-ready PDF to {path}", &[("path", &path.display().to_string())]);
-                true
-            }
+        let stem = name.trim_end_matches(".pdf").trim_end_matches(".PDF");
+        let request = craft::host::PickRequest::save("print").file_name(format!("{stem} (print).pdf"));
+        self.pick_first(request, None, move |app, _, path| match app.host.files().write(&path, &bytes, craft::host::WriteIntent::SaveAs) {
+            Ok(_) => app.notify_fmt("Saved the print-ready PDF to {path}", &[("path", &path.display().to_string())]),
             Err(e) => {
                 app.notify_fmt("Could not save: {e}", &[("e", &e.to_string())]);
-                false
+                // The dialog comes back with its settings, to try another place.
+                app.print_open = true;
             }
-        };
-        match self.save_override.clone() {
-            Some(p) => write(self, p.into()),
-            None => {
-                let stem = name.trim_end_matches(".pdf").trim_end_matches(".PDF");
-                let dialog = rfd::AsyncFileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{stem} (print).pdf"));
-                self.ask_one(crate::pickers::Ask::Save(dialog), None, move |app, path| {
-                    write(app, path);
-                })
-            }
-        }
+        });
+        true
     }
 
     /// Print ▸ Save as PDF in a browser: download it, as Save does (#170). There is no folder to
@@ -849,20 +847,11 @@ fn driver_options_panel(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens) {
                 }
                 egui::Grid::new(("driver-group", n)).num_columns(2).spacing([10.0, 4.0]).show(ui, |ui| {
                     for o in chunk {
-                        let name = ui.label(&o.label);
+                        ui.label(&o.label);
                         let current = choices.get(&o.key).cloned().unwrap_or_else(|| o.default.clone());
-                        let label_of = |c: &str| o.choices.iter().find(|(k, _)| k == c).map_or_else(|| c.to_string(), |(_, l)| l.clone());
                         let mut pick = current.clone();
-                        craft_ui::ComboBox::from_id_salt(("driver-option", &o.key))
-                            .selected_text(label_of(&current))
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                for (k, l) in &o.choices {
-                                    ui.selectable_value(&mut pick, k.clone(), l.as_str());
-                                }
-                            })
-                            .response
-                            .labelled_by(name.id);
+                        let entries: Vec<Entry<String>> = o.choices.iter().map(|(k, l)| Entry::new(k.clone(), l.clone())).collect();
+                        Select::new(o.label.clone(), Bind::bound(&mut pick), &entries).show(ui);
                         if pick != current {
                             if pick == o.default {
                                 choices.remove(&o.key);
@@ -878,35 +867,15 @@ fn driver_options_panel(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens) {
     });
 }
 
-/// A drop-down whose accessible name is `title` (no label beside it).
-fn combo_titled<T: PartialEq + Copy>(ui: &mut egui::Ui, title: &str, id: &str, value: &mut T, choices: &[(T, &str)], width: f32) {
-    let shown = choices.iter().find(|c| c.0 == *value).map_or("", |c| c.1);
-    let response = craft_ui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .width(width)
-        .show_ui(ui, |ui| {
-            for (v, label) in choices {
-                ui.selectable_value(value, *v, *label);
-            }
-        })
-        .response;
-    let enabled = ui.is_enabled();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, enabled, title));
+/// A drop-down named `title` (its accessible name; the visible label, if any, is drawn before it).
+fn combo_titled<T: PartialEq + Copy + Send + Sync + 'static>(ui: &mut egui::Ui, title: &str, value: &mut T, choices: &[(T, &str)]) {
+    let entries: Vec<Entry<T>> = choices.iter().map(|(v, label)| Entry::new(*v, (*label).to_string())).collect();
+    Select::new(title.to_string(), Bind::bound(value), &entries).show(ui);
 }
 
-/// A drop-down named by the label before it (`label`, for screen readers).
-fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, label: egui::Id, id: &str, value: &mut T, choices: &[(T, &str)], width: f32) {
-    let shown = choices.iter().find(|c| c.0 == *value).map_or("", |c| c.1);
-    craft_ui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .width(width)
-        .show_ui(ui, |ui| {
-            for (v, label) in choices {
-                ui.selectable_value(value, *v, *label);
-            }
-        })
-        .response
-        .labelled_by(label);
+/// A drop-down named by the label drawn before it (`label`, with its colon).
+fn combo<T: PartialEq + Copy + Send + Sync + 'static>(ui: &mut egui::Ui, label: &str, value: &mut T, choices: &[(T, &str)]) {
+    combo_titled(ui, label, value, choices);
 }
 
 fn poster_controls(ui: &mut egui::Ui, d: &mut PrintDraft) {
@@ -1037,6 +1006,13 @@ pub(crate) fn body(
     (go, cancel)
 }
 
+/// Whether Escape was pressed this frame, taking it: the key itself, or the window's Cancel the
+/// framework's key routing made of it.
+pub(crate) fn escape_pressed(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        || craft::ui::runtime::keys::with_window_intents(ctx, false, |window| window.take_exact(&craft::behavior::Intent::Cancel))
+}
+
 /// Whether Enter (alone) was pressed this frame for the Print dialog: not while a menu or combo
 /// box is open (Enter picks its item there). Read before the dialog's widgets: unless a text field
 /// (Pages, or Copies or a scale being typed) has focus, the key is taken here, so a focused check
@@ -1057,28 +1033,24 @@ fn enter_pressed(ui: &egui::Ui) -> bool {
 fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count: usize) {
     widgets::group(ui, tl!("Printer"), t.section[0], |ui| {
         egui::Grid::new("print-top").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-            let printer_label = ui.label(tl!("Printer:"));
-            let shown = match (&d.printer, d.listing) {
-                (Some(p), _) => p.clone(),
-                (None, true) if !d.printer_chosen => tl!("Looking for printers…").to_string(),
-                (None, _) => tl!("Save as PDF").to_string(),
-            };
+            ui.label(tl!("Printer:"));
             let before = d.printer.clone();
             ui.horizontal(|ui| {
-                craft_ui::ComboBox::from_id_salt("printer").selected_text(shown).width(230.0).show_ui(ui, |ui| {
-                    for p in &d.printers {
+                let mut entries: Vec<Entry<Option<String>>> = d
+                    .printers
+                    .iter()
+                    .map(|p| {
                         let label = if p.default { crate::i18n::fmt(tl!("{name} (default)"), &[("name", &p.name)]) } else { p.name.clone() };
-                        ui.selectable_value(&mut d.printer, Some(p.name.clone()), label);
-                    }
-                    if d.listing {
-                        ui.label(egui::RichText::new(tl!("Looking for printers…")).color(t.text_muted));
-                    } else if d.printers.is_empty() && spool::available() {
-                        ui.label(egui::RichText::new(tl!("No printers found")).color(t.text_muted));
-                    }
-                    ui.selectable_value(&mut d.printer, None, tl!("Save as PDF"));
-                })
-                .response
-                .labelled_by(printer_label.id);
+                        Entry::new(Some(p.name.clone()), label)
+                    })
+                    .collect();
+                entries.push(Entry::new(None, tl!("Save as PDF").to_string()));
+                Select::new(tl!("Printer:").to_string(), Bind::bound(&mut d.printer), &entries).show(ui);
+                if d.listing && d.printer.is_none() && !d.printer_chosen {
+                    ui.label(egui::RichText::new(tl!("Looking for printers…")).color(t.text_muted));
+                } else if d.printers.is_empty() && spool::available() && !d.listing {
+                    ui.label(egui::RichText::new(tl!("No printers found")).color(t.text_muted));
+                }
                 let tip = if spool::HAS_PRINTER_PREFERENCES {
                     tl!("Opens the printer driver's preferences. They are saved for every print from this computer; the copies, two-sided, grayscale and paper chosen here still apply.")
                 } else {
@@ -1112,18 +1084,14 @@ fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count
                 ui.add(widgets::checkbox(&mut d.grayscale, tl!("Print in grayscale")));
             });
             ui.end_row();
-            let combo_label_8 = ui.label(tl!("Two-sided:"));
+            ui.label(tl!("Two-sided:"));
             combo(
-                ui, combo_label_8.id,
-                "duplex",
-                &mut d.duplex,
+                ui, tl!("Two-sided:"), &mut d.duplex,
                 &[
                     (spool::Duplex::Off, tl!("Off")),
                     (spool::Duplex::LongEdge, tl!("Flip on long edge")),
                     (spool::Duplex::ShortEdge, tl!("Flip on short edge")),
-                ],
-                160.0,
-            );
+                ]);
             ui.end_row();
             ui.label(tl!("Paper:"));
             ui.horizontal(|ui| {
@@ -1139,9 +1107,9 @@ fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count
                         "Draws each sheet as a picture before printing. Slower; use it when a page prints wrongly or not at all."
                     ));
                     if d.as_image {
-                        let combo_label_7 = ui.label(tl!("Quality:"));
+                        ui.label(tl!("Quality:"));
                         let choices: Vec<(u32, &str)> = spool::QUALITIES.iter().map(|&(dpi, label)| (dpi, tl!(label))).collect();
-                        combo(ui, combo_label_7.id, "quality", &mut d.dpi, &choices, 140.0);
+                        combo(ui, tl!("Quality:"), &mut d.dpi, &choices);
                     }
                 });
                 ui.end_row();
@@ -1187,14 +1155,12 @@ fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count
             widgets::radio_value(ui, &mut d.which, Which::Selected, label);
         }
         ui.horizontal(|ui| {
-            let combo_label_6 = ui.label(tl!("More options:"));
+            ui.label(tl!("More options:"));
             combo(
                 ui,
-                combo_label_6.id,
-                "subset",
+                tl!("More options:"),
                 &mut d.subset,
                 &[(Subset::All, tl!("All pages in range")), (Subset::Odd, tl!("Odd pages only")), (Subset::Even, tl!("Even pages only"))],
-                150.0,
             );
             ui.add(widgets::checkbox(&mut d.reverse, tl!("Reverse pages")));
         });
@@ -1252,12 +1218,10 @@ fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count
         let title = tl!("Comments & Forms");
         widgets::group(right, title, t.section[4], |ui| {
             ui.set_min_height(72.0);
-            let width = (ui.available_width() - 8.0).max(120.0);
             // Named by the group's title (its header has no widget id to point at).
             combo_titled(
                 ui,
                 &format!("{title}:"),
-                "content",
                 &mut d.content,
                 &[
                     (Content::Document, tl!("Document")),
@@ -1265,7 +1229,6 @@ fn settings_column(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens, page_count
                     (Content::DocumentAndStamps, tl!("Document and stamps")),
                     (Content::FormFieldsOnly, tl!("Form fields only")),
                 ],
-                width,
             );
             ui.with_layout(ragged, |ui| ui.label(egui::RichText::new(tl!(content_note(d.content))).size(12.0).color(t.text_muted)));
         });
@@ -1300,13 +1263,12 @@ fn tab_body(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens) {
         }
         Handling::Multiple => {
             ui.horizontal(|ui| {
-                let combo_label_4 = ui.label(tl!("Pages per sheet:"));
-                combo(ui, combo_label_4.id, "per-sheet", &mut d.per_sheet, &[(2, "2"), (4, "4"), (6, "6"), (9, "9"), (16, "16")], 60.0);
-                let combo_label_3 = ui.label(tl!("Page order:"));
+                ui.label(tl!("Pages per sheet:"));
+                combo(ui, tl!("Pages per sheet:"), &mut d.per_sheet, &[(2, "2"), (4, "4"), (6, "6"), (9, "9"), (16, "16")]);
+                ui.label(tl!("Page order:"));
                 combo(
                     ui,
-                    combo_label_3.id,
-                    "order",
+                    tl!("Page order:"),
                     &mut d.order,
                     &[
                         (PageOrder::Horizontal, tl!("Horizontal")),
@@ -1315,7 +1277,6 @@ fn tab_body(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens) {
                         (PageOrder::VerticalReversed, tl!("Vertical reversed")),
                         (PageOrder::CutStack, tl!("Cut and stack")),
                     ],
-                    150.0,
                 );
             });
             ui.horizontal(|ui| {
@@ -1334,21 +1295,19 @@ fn tab_body(ui: &mut egui::Ui, d: &mut PrintDraft, t: &Tokens) {
         }
         Handling::Booklet => {
             ui.horizontal(|ui| {
-                let combo_label_2 = ui.label(tl!("Booklet subset:"));
+                ui.label(tl!("Booklet subset:"));
                 combo(
                     ui,
-                    combo_label_2.id,
-                    "booklet",
+                    tl!("Booklet subset:"),
                     &mut d.booklet_subset,
                     &[
                         (BookletSubset::BothSides, tl!("Both sides")),
                         (BookletSubset::FrontOnly, tl!("Front side only")),
                         (BookletSubset::BackOnly, tl!("Back side only")),
                     ],
-                    130.0,
                 );
-                let combo_label_1 = ui.label(tl!("Binding:"));
-                combo(ui, combo_label_1.id, "binding", &mut d.binding, &[(Binding::Left, tl!("Left")), (Binding::Right, tl!("Right"))], 80.0);
+                ui.label(tl!("Binding:"));
+                combo(ui, tl!("Binding:"), &mut d.binding, &[(Binding::Left, tl!("Left")), (Binding::Right, tl!("Right"))]);
             });
         }
     }
@@ -1613,7 +1572,7 @@ fn picker(
     };
     // Escape leaves the picker (as Cancel does), not the whole dialog: the key is taken here,
     // before the dialog looks for it.
-    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+    if escape_pressed(ui.ctx()) {
         cancel_pick(d);
         return;
     }

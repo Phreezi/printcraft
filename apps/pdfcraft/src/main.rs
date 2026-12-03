@@ -20,13 +20,18 @@
 //! and printto verbs, Outlook's Quick Print; `quick_print`). `--printer-driver` and
 //! `--printer-port` (the printto verb's `%3` and `%4`) are accepted and ignored.
 //!
-//! `--new-instance` (or `--new-window`) runs a separate app even when one is running. Otherwise a
-//! launch while the app runs hands its files to it and exits (`single_instance`).
+//! `--new-instance` (or `--new-window`) opens a window of its own. Without it, on Windows, a launch
+//! that only names files hands them to the PeDeeFe already running, where they open as tabs
+//! (`single_instance`).
 //!
-//! `--control <file>` enables the UI control channel (off by default): the app listens on a random
-//! loopback port and writes `{"port", "token", "pid"}` to `<file>` (owner-only permissions). The
-//! app doesn't start if it can't.
-//! Agents then drive it with `pdfcraft-cli ui --control <file> <method> …`.
+//! `--control <PORT>` enables the UI control channel (off by default): the app listens on
+//! 127.0.0.1:<PORT> (`0` picks a free one) and asks for the token `--control-token <TOKEN>` or
+//! `--control-token-file <FILE>` gives (or `PDFCRAFT_CONTROL_PORT`, `PDFCRAFT_CONTROL_TOKEN`,
+//! `PDFCRAFT_CONTROL_TOKEN_FILE`). The app doesn't start if it can't listen.
+//! Agents then drive it with `pdfcraft-cli ui …`.
+//!
+// PLAN: apps/pdfcraft/Cargo.toml needs `craft = { workspace = true, features = ["automation", "window", "platform", "settings", "host", "ui"] }`; the manifest is not in this set's Files table.
+// PLAN: forms-02's `reorder_keys` wiring names no signature this set can call; its owner wires it here.
 
 // Release builds on Windows are GUI-subsystem programs, so launching the app doesn't open a console
 // window next to it (#57). `--version` and diagnostics then go nowhere when started from a terminal
@@ -34,31 +39,35 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
-use pdfcraft_ui_egui::window_state::{LEGACY_STORAGE_KEY, STORAGE_KEY};
-use pdfcraft_ui_egui::{APP_NAME, PdfCraftApp};
+use pdfcraft_ui_egui::PdfCraftApp;
 
 #[cfg(target_os = "macos")]
 mod apple_events;
+#[cfg(test)]
+mod build_channel;
+mod build_flavor;
 mod compositor_gpu;
-mod decorations;
-mod logging;
-#[cfg(target_os = "windows")]
-mod motion;
+mod launch_profile;
+mod nightly_session;
+mod process_identity;
+mod profile_root;
 mod quick_print;
 mod reopen;
 mod single_instance;
 mod startup;
-mod text_scale;
 mod updates;
+#[cfg(target_os = "windows")]
+mod window_placement;
 #[cfg(test)]
 #[path = "windows_manifest.rs"]
 mod windows_manifest;
 
 /// Freedesktop app id: the `.desktop` file name and the hicolor icon name.
 const APP_ID: &str = "ai.storyteller.pdfcraft";
+const NIGHTLY_APP_ID: &str = "ai.storyteller.pdfcraft.nightly";
 
 /// The app icon (assets/app-icon/README.md). macOS gets the version on Apple's icon grid, with a
 /// transparent margin; Windows and Linux get the full-bleed tile.
@@ -66,6 +75,91 @@ const APP_ID: &str = "ai.storyteller.pdfcraft";
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/pdfcraft-1024.png");
 #[cfg(not(target_os = "macos"))]
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/hicolor/256x256/apps/ai.storyteller.pdfcraft.png");
+
+#[cfg(target_os = "macos")]
+const NIGHTLY_APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/pdfcraft-nightly-1024.png");
+#[cfg(not(target_os = "macos"))]
+const NIGHTLY_APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/app-icon/pdfcraft-nightly.png");
+
+fn is_nightly() -> bool {
+    launch_profile::current().is_nightly()
+}
+
+fn app_id() -> &'static str {
+    if is_nightly() { NIGHTLY_APP_ID } else { APP_ID }
+}
+
+fn app_title() -> &'static str {
+    if is_nightly() { "PeDeeFe Nightly" } else { pdfcraft_ui_egui::APP_NAME }
+}
+
+fn app_icon_png() -> &'static [u8] {
+    if is_nightly() { NIGHTLY_APP_ICON_PNG } else { APP_ICON_PNG }
+}
+
+fn built_version() -> &'static str {
+    env!("PDFCRAFT_BUILT_VERSION")
+}
+
+fn nightly_version_line() -> String {
+    format!("PeDeeFe {} (nightly-v1)", built_version())
+}
+
+fn initialize_nightly_process_identity() -> Result<(), String> {
+    process_identity::initialize(build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1, NIGHTLY_APP_ID)
+}
+
+fn refusal_dialog(flavor: build_flavor::BuildFlavor, desktop_session: bool, macos: bool) -> bool {
+    build_flavor::needs_native_error(flavor, desktop_session) && !macos
+}
+
+fn report_launch_profile_error(error: &str) {
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("PdfCraft launch profile: {error}\n"));
+    let desktop_session = cfg!(windows)
+        || cfg!(target_os = "macos")
+        || (cfg!(target_os = "linux") && ["DISPLAY", "WAYLAND_DISPLAY"].into_iter().any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty())));
+    if refusal_dialog(build_flavor::COMPILED, desktop_session, cfg!(target_os = "macos")) {
+        if let Err(err) = initialize_nightly_process_identity() {
+            let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("PdfCraft launch profile: {err}\n"));
+            return;
+        }
+        let _ = rfd::MessageDialog::new()
+            .set_title("PdfCraft Nightly")
+            .set_description(error)
+            .set_level(rfd::MessageLevel::Error)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
+    }
+}
+
+/// Select the immutable launch profile before logging, updates, fonts or saved state, and answer
+/// the version query before any of that: `None` means the query has been answered.
+fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
+    let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && build_flavor::version_query(&argv) {
+        let _ = std::io::Write::write_fmt(&mut std::io::stdout().lock(), format_args!("{}\n", nightly_version_line()));
+        return None;
+    }
+    let early = launch_profile::prepare(build_flavor::COMPILED, argv).unwrap_or_else(|error| {
+        report_launch_profile_error(&error.to_string());
+        std::process::exit(2)
+    });
+    if build_flavor::COMPILED == build_flavor::BuildFlavor::NightlyV1 && early.is_version_query() {
+        let _ = std::io::Write::write_fmt(&mut std::io::stdout().lock(), format_args!("{}\n", nightly_version_line()));
+        return None;
+    }
+    if let Err(error) = initialize_nightly_process_identity() {
+        report_launch_profile_error(&error);
+        std::process::exit(2);
+    }
+    if let Some(root) = early.profile.root()
+        && let Err(error) = pdfcraft_ui_egui::settings::install_nightly_profile_root(root.to_path_buf())
+    {
+        report_launch_profile_error(&error);
+        std::process::exit(2);
+    }
+    Some(early.passthrough_args)
+}
 
 /// What `-h` / `--help` prints (#4076): a hint, not the full option list (that is this file's
 /// doc comment and the README). Scripts want `pdfcraft-cli`, which never opens a window.
@@ -76,12 +170,13 @@ Opens the files in PeDeeFe.
 
 Options:
   --two-paged                 open command-line PDFs in noncontinuous two-page view
-  --new-instance              run on its own instead of passing the files to a running PeDeeFe
+  --new-instance              open a window of its own instead of passing the files to a running PeDeeFe
   --print FILE…               print the files on the default printer and exit
   --print-to PRINTER FILE…    print the files on PRINTER and exit
   --create-images [images…]   put the images in one PDF and ask for the page DPI
-  --combine files…            add the files to the Combine files tab, of a running PdfCraft if there is one
-  --control <file>            enable the UI control channel (pdfcraft-cli ui --control <file> …)
+  --combine files…            add the files to the Combine files tab, of a running PeDeeFe if there is one
+  --control <PORT>            enable the UI control channel on 127.0.0.1:<PORT> (0: a free port)
+  --control-token-file <FILE> the control channel's token, from FILE (or --control-token <TOKEN>)
   --page N, --zoom 150, --layout continuous, --theme dark, …
                               view settings applied once the files are open
   -h, --help                  print this and exit
@@ -97,66 +192,11 @@ fn print_and_exit(text: &str) -> eframe::Result {
     Ok(())
 }
 
-/// The settings folder: `app.ron` and the `logs` folder (docs/development.md). In portable mode
-/// it is the data folder beside the executable (#157). eframe would otherwise derive it from the
-/// app id; keep it under the app's name, apart from an installed PdfCraft's. PeDeeFe never moves
-/// or touches PrintCraft's or PdfCraft's folders, so it has no legacy-folder migration.
+// PLAN: assumed pdfcraft_ui_egui::settings::{resolution() -> &'static craft::settings::Resolved (the portable_dir() resolution), open() -> Store, dictionary_dir() -> Option<PathBuf>} (pdf-shell-w9).
+/// The preferences folder (`app.ron`, docs/development.md), as the settings resolution chose it:
+/// `PdfCraftData` beside the executable in portable mode (#157), else the platform's folder.
 fn settings_dir() -> Option<std::path::PathBuf> {
-    if let Some(dir) = pdfcraft_ui_egui::portable::data_dir() {
-        return Some(dir.to_path_buf());
-    }
-    eframe::storage_dir(APP_NAME)
-}
-
-/// Where the single-instance files (`instance.json`, `instance.lock`) live: a folder of the
-/// user's on this machine. On Windows the settings folder is in the roaming profile, which folder
-/// redirection shares between the user's machines (each would read the other's port), so
-/// LocalAppData; on Linux and the BSDs the per-user runtime folder when there is one. The
-/// settings folder otherwise, and always for a portable copy.
-fn instance_dir() -> Option<std::path::PathBuf> {
-    if pdfcraft_ui_egui::portable::data_dir().is_some() {
-        return settings_dir();
-    }
-    let local = |var: &str| std::env::var_os(var).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
-    let machine = if cfg!(windows) {
-        local("LOCALAPPDATA").map(|d| d.join(APP_NAME))
-    } else if cfg!(all(unix, not(target_os = "macos"))) {
-        local("XDG_RUNTIME_DIR").map(|d| d.join(APP_NAME.to_lowercase()))
-    } else {
-        None
-    };
-    machine.or_else(settings_dir)
-}
-
-/// Desktop launchers (GNOME Files, KDE Dolphin…) only recognise an app as the default handler for a
-/// mime type if its `Exec` takes URIs (`%u`/`%U`), not just paths (`%F`); the packaged `.desktop`
-/// file uses `%U` accordingly (packaging/linux/ai.storyteller.pdfcraft.desktop). Decode a local
-/// `file://` argument (`file:///path` or `file://localhost/path`) to a plain path here so the rest
-/// of the app, which only ever opens paths, is unaffected. Other schemes (`http://`, `mailto:`…),
-/// URIs naming another host, and plain paths pass through untouched.
-fn path_from_arg(arg: String) -> String {
-    let Some(rest) = arg.strip_prefix("file://") else { return arg };
-    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    if !rest.starts_with('/') {
-        return arg;
-    }
-    // `file:///C:/x.pdf` on Windows names `C:/x.pdf`. `rest` starts with the one-byte '/', so
-    // byte 1 is a char boundary.
-    let rest = if cfg!(windows) && rest.as_bytes().get(2) == Some(&b':') { &rest[1..] } else { rest };
-    let mut out = Vec::with_capacity(rest.len());
-    let mut bytes = rest.bytes();
-    while let Some(b) = bytes.next() {
-        if b == b'%' {
-            let hex = bytes.clone().take(2).collect::<Vec<u8>>();
-            if let Some(byte) = std::str::from_utf8(&hex).ok().filter(|h| h.len() == 2).and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                out.push(byte);
-                bytes.nth(1);
-                continue;
-            }
-        }
-        out.push(b);
-    }
-    String::from_utf8(out).unwrap_or(arg)
+    pdfcraft_ui_egui::settings::resolution().dir.clone()
 }
 
 /// Some programs start the PDF reader with the path unquoted (`pdfcraft.exe P:\Docs\01 Contract.PDF`),
@@ -196,8 +236,9 @@ fn main() -> eframe::Result {
     }
     // aws-lc detects the CPU's features here, where it used to before `main` (`init_crypto`).
     pdfcraft_engine::sign::init_crypto();
-    // First, so the panic hook and every start-up warning are recorded (`logging`).
-    let logger = logging::install();
+    let Some(raw_args) = prepare_launch() else { return Ok(()) };
+    // First, so the panic hook and every start-up warning are recorded.
+    let logger = craft::platform::logs::install(craft::platform::logs::LogNames::new("pedeefe"));
     if let Some(value) = pdfcraft_platform::crypto_env::dropped() {
         let name = pdfcraft_platform::crypto_env::IA32CAP;
         log::warn!("{name} was set to {value}; PdfCraft started again without it (aws-lc stops on a CPU feature the processor lacks)");
@@ -219,7 +260,7 @@ fn main() -> eframe::Result {
             let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("pedeefe: {report}\n"));
         }
     }));
-    let mut startup = startup::Arguments::parse(std::env::args().skip(1));
+    let mut startup = startup::Arguments::parse_for_profile(raw_args.into_iter().map(|a| a.to_string_lossy().into_owned()), is_nightly());
     if startup.version {
         return print_and_exit(&format!("pedeefe {}", pdfcraft_ui_egui::updates::APP_VERSION));
     }
@@ -236,53 +277,77 @@ fn main() -> eframe::Result {
         let code = quick_print::run(logger, settings_dir().as_deref(), request, &startup.files);
         std::process::exit(code);
     }
-    // A plain launch (files, or nothing) while the app runs: the running app takes the files and
-    // comes to the front. Launches with options (`--control`, `--create-images`, view options)
-    // and `--new-instance` run on their own.
-    let plain = startup.options.is_empty()
-        && startup.control_file.is_none()
-        && !startup.create_images
-        && !startup.new_window
-        && !startup.two_paged
-        && !startup.combine;
-    let startup::Arguments { files, options, control_file, create_images, combine, two_paged, .. } = startup;
-    let integrated = cfg!(target_os = "macos");
-    // GNOME on Wayland leaves the window frame to the app (src/decorations.rs).
-    let window_controls = if cfg!(any(target_os = "macos", target_os = "windows")) { None } else { decorations::app_drawn() };
-    // The log file lives in the settings folder; opened after the arguments, so `--version` leaves
-    // no file behind. Records logged until now are written to it first.
-    if let (Some(logger), Some(dir)) = (logger, settings_dir()) {
+    let may_hand_off = startup.may_hand_off();
+    let startup::Arguments { files, options, control_port, control_token, control_token_file, create_images, combine, two_paged, .. } = startup;
+    // A bad control configuration stops the launch before any window opens.
+    // Nightly disables the control server so inherited stable env vars cannot open one.
+    let control = if is_nightly() {
+        None
+    } else {
+        match control_options(control_port, control_token, control_token_file) {
+            Ok(control) => control,
+            Err(message) => usage_error(&message),
+        }
+    };
+    // The log file stays in the settings folder (PeDeeFe's own); opened after the arguments, so
+    // `--version` leaves no file behind. Records logged until now are written to it first.
+    let data_dir = if let Some(root) = launch_profile::current().root() { Some(root.to_path_buf()) } else { settings_dir() };
+    if let (Some(logger), Some(dir)) = (logger, data_dir) {
         match logger.attach_dir(&dir.join("logs")) {
-            Ok(path) => log::info!("{APP_NAME} {}, log file {}", pdfcraft_ui_egui::updates::APP_VERSION, path.display()),
+            Ok(path) => log::info!("{} {}, log file {}", app_title(), built_version(), path.display()),
             // Standard error only by now (`attach_dir` gave up on the file); unlike `eprintln!`, never panics.
             Err(e) => log::warn!("no log file: {e}"),
         }
     }
-    let instance = match instance_dir().filter(|_| plain) {
-        None => None,
-        Some(dir) => match single_instance::start(&dir, &single_instance::absolute_paths(&files)) {
-            single_instance::Outcome::Forwarded => return Ok(()),
-            single_instance::Outcome::Primary(server) => Some(server),
-            single_instance::Outcome::Alone(why) => {
-                log::warn!("running without single instance: {why}");
-                None
-            }
-        },
-    };
+    // Windows, Linux and the BSDs: a launch that only names files (an Outlook attachment, an
+    // Explorer double-click, a file manager or `xdg-open`) hands them to the PdfCraft already
+    // running and exits (#282, #317, #1726). Any option means the caller wants this launch's own
+    // window.
     // Absolute for this instance too: links relative to a document resolve against its folder,
     // never the working directory.
-    let files = single_instance::absolute_paths(&files);
-    // Every window: tabs torn off into new windows get the same.
-    let template = window_template(integrated, window_controls.is_some());
-    // Requests from later launches; the server itself lives until the app ends. Taken by the app
-    // when it is created (once: a retry with OpenGL only follows a run that never created it).
-    let later: Later = Rc::new(RefCell::new(instance.as_ref().map(|server| {
-        let wake: Box<dyn FnOnce(&egui::Context)> = Box::new(server.waker());
-        let events: Box<dyn FnMut() -> Vec<pdfcraft_ui_egui::OsEvent>> = Box::new(server.events());
-        (wake, events)
-    })));
+    let startup_time = std::time::Instant::now();
+    startup_stage(startup_time, "claiming application instance");
+    let files = single_instance::absolute(&files);
+    let instance = match single_instance::claim(&files, may_hand_off, combine, launch_profile::current().root()) {
+        single_instance::Claim::HandedOff => return Ok(()),
+        single_instance::Claim::Primary(server) => Some(server),
+        single_instance::Claim::Alone => None,
+    };
+    let (nightly_watch, previous_unclean) =
+        match nightly_session::Session::begin_with_health(launch_profile::current().root(), built_version(), option_env!("PDFCRAFT_BUILD_SHA")) {
+            Ok((watch, unavailable)) => {
+                if unavailable {
+                    log::warn!("another PdfCraft Nightly holds this profile's session lease; this window keeps no health record");
+                }
+                let unclean = watch.as_ref().is_some_and(nightly_session::Session::previous_unclean);
+                (std::sync::Arc::new(std::sync::Mutex::new(watch)), unclean)
+            }
+            Err(error) => {
+                log::warn!("Nightly session state: {error}");
+                (std::sync::Arc::new(std::sync::Mutex::new(None)), false)
+            }
+        };
+    if previous_unclean {
+        log::warn!("the previous PdfCraft Nightly ended without finishing its session record");
+    }
+    // Who draws the window frame: the platform and Preferences ▸ Use system title bar decide,
+    // unless `PDFCRAFT_TITLEBAR` overrides them. The store is read here and opened again by the
+    // app (each window attempt opens its own: the OpenGL retry runs the creator again).
+    // The interface language is read the same way, for the fonts the runtime installs with.
+    startup_stage(startup_time, "reading startup preferences");
+    let (title_bar, saved_lang) = {
+        let settings = pdfcraft_ui_egui::settings::open();
+        let saved = settings.get();
+        let title_bar = saved.layout.system_title_bar.map_or(Default::default(), |on| {
+            if on { craft::window::policy::TitleBarPref::System } else { craft::window::policy::TitleBarPref::Integrated }
+        });
+        (title_bar, saved.behavior.language.clone())
+    };
+    let frame = craft::window::policy::decide_for(craft::window::Prefix::new("PDFCRAFT"), craft::window::policy::Backend::from_env(), title_bar);
+    let lang = startup_lang(saved_lang.as_deref(), &options);
     let choice = renderer_choice(std::env::var("PDFCRAFT_RENDERER").ok().as_deref());
-    let launch = Launch { files, options, control_file, create_images, combine, integrated, window_controls, two_paged, template };
+    let launch =
+        Launch { startup_time, files, options, control, create_images, combine, frame, lang, two_paged, nightly_watch: nightly_watch.clone() };
     // Finder, Open With and the Dock deliver files as Apple events, not arguments; catch the one
     // that launched us as well as later ones. Lives until the event loop returns.
     #[cfg(target_os = "macos")]
@@ -290,31 +355,33 @@ fn main() -> eframe::Result {
     // Set once the app is created, which is after the renderer has started.
     let started = Rc::new(Cell::new(false));
     let first = if choice == RendererChoice::Gl { eframe::Renderer::Glow } else { eframe::Renderer::Wgpu };
+    startup_stage(startup_time, if choice == RendererChoice::Gl { "initializing OpenGL" } else { "initializing wgpu" });
     let result = eframe::run_native(
-        APP_NAME,
-        native_options(&launch, first),
+        app_title(),
+        native_options(launch.integrated(), first),
         app_creator(
             launch.clone(),
             Rc::clone(&started),
-            Rc::clone(&later),
+            instance.as_ref(),
             #[cfg(target_os = "macos")]
             &apple_events,
         ),
     );
-    let result = match result {
+    let final_result = match result {
         // Only a renderer that couldn't start: without a window or display at all, OpenGL can't
         // help either, and winit's own error says more.
         Err(e @ eframe::Error::Wgpu(_)) if retry_with_gl(choice, started.get()) => {
             // Old or unusual GPUs and drivers (#461, #435, #392) can't give wgpu a device; OpenGL
             // usually still works there, so that's better than quitting.
             log::error!("the GPU renderer (wgpu) didn't start: {e}. Starting with OpenGL instead; set PDFCRAFT_RENDERER=gl to skip wgpu.");
+            startup_stage(startup_time, "retrying with OpenGL");
             eframe::run_native(
-                APP_NAME,
-                native_options(&launch, eframe::Renderer::Glow),
+                app_title(),
+                native_options(launch.integrated(), eframe::Renderer::Glow),
                 app_creator(
                     launch,
-                    started,
-                    later,
+                    Rc::clone(&started),
+                    instance.as_ref(),
                     #[cfg(target_os = "macos")]
                     &apple_events,
                 ),
@@ -322,10 +389,11 @@ fn main() -> eframe::Result {
         }
         other => other,
     };
+    nightly_session::finish_once(&nightly_watch, started.get());
     // Another launch from now on starts a new app instead of handing its files to this one.
     drop(instance);
     finish_printing();
-    result
+    final_result
 }
 
 /// The windows are closed, but a print job may still be on its way to the spooler (the user
@@ -342,6 +410,10 @@ fn finish_printing() {
     if !spool::wait_for_jobs(std::time::Duration::from_secs(31 * 60)) {
         log::warn!("a print job was still running after 31 minutes; exiting anyway");
     }
+}
+
+fn startup_stage(start: std::time::Instant, stage: &str) {
+    log::info!(target: "pdfcraft::startup", "+{} ms: {stage}", start.elapsed().as_millis());
 }
 
 /// Which renderer to start with, from `PDFCRAFT_RENDERER`.
@@ -363,48 +435,84 @@ fn renderer_choice(value: Option<&str>) -> RendererChoice {
     }
 }
 
+/// The control server's port and token from `--control <PORT>`, `--control-token`,
+/// `--control-token-file` and their `PDFCRAFT_CONTROL_*` variables; `None` leaves the server off.
+/// A port needs a token or a token file, so the token is never printed (AGENTS.md §3).
+fn control_options(port: Option<String>, token: Option<String>, token_file: Option<String>) -> Result<Option<(u16, String)>, String> {
+    use craft::automation::args::{ControlOptions, EnvNames, FlagNames, OptionsError, Source, Sources, control_port};
+    let names = EnvNames::for_app("PDFCRAFT");
+    let flags = FlagNames::default();
+    let port = match port {
+        Some(value) => Some(control_port(&value).map_err(|_| OptionsError::NotAPort { value, shown: format!("{} <PORT>", flags.port) }.to_string())?),
+        None => None,
+    };
+    let given = ControlOptions {
+        sources: Sources {
+            port: port.map(|_| Source::Flag),
+            token: token.as_ref().map(|_| Source::Flag),
+            token_file: token_file.as_ref().map(|_| Source::Flag),
+        },
+        port,
+        token,
+        token_file: token_file.map(std::path::PathBuf::from),
+    };
+    let options = ControlOptions::resolve(given, &names).map_err(|e| e.to_string())?;
+    options.check(&flags, &names).map_err(|e| e.to_string())?;
+    let Some(port) = options.port else { return Ok(None) };
+    if options.token.is_none() && options.token_file.is_none() {
+        return Err(format!(
+            "the argument '{} <PORT>' needs '{} <TOKEN>' or '{} <FILE>' (or {} or {})",
+            flags.port, flags.token, flags.token_file, names.token, names.token_file
+        ));
+    }
+    let token = options.server_token().map_err(|e| e.to_string())?;
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("pdfcraft: {}\n", options.token_notice(&token)));
+    Ok(Some((port, token)))
+}
+
+/// A bad command line: say why as clap would, and exit with the usage status.
+fn usage_error(message: &str) -> ! {
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("error: {message}\n\nFor more information, try '--help'.\n"));
+    std::process::exit(craft::automation::args::USAGE_EXIT_CODE)
+}
+
 /// Whether a failed run should be retried with OpenGL: only when wgpu was tried first by choice of
 /// nobody, and it failed before the app was created (so while starting the renderer, not later).
 fn retry_with_gl(choice: RendererChoice, app_started: bool) -> bool {
     choice == RendererChoice::Auto && !app_started
 }
 
-/// The window every window of the app starts from: title, icon, app id and frame. The first
-/// window opens at eframe's saved place (or 1440 × 920 the first time); torn-off tabs open new
-/// windows with it.
-fn window_template(integrated: bool, app_frame: bool) -> egui::ViewportBuilder {
-    let mut template = egui::ViewportBuilder::default()
-        .with_title(APP_NAME)
+/// The window and renderer settings for one run.
+fn native_options(integrated: bool, renderer: eframe::Renderer) -> eframe::NativeOptions {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(app_title())
+        .with_inner_size([1440.0, 920.0])
         .with_min_inner_size(pdfcraft_ui_egui::MIN_WINDOW_SIZE)
         .with_drag_and_drop(true)
-        // Wayland app id: matches packaging/linux/ai.storyteller.pdfcraft.desktop.
-        .with_app_id(APP_ID);
+        // Wayland app id: matches packaging/linux/ai.storyteller.pdfcraft.desktop (or .nightly).
+        .with_app_id(app_id());
     // eframe replaces ICON_BIG with a system-sized icon on its first active frame.
     // An explicitly empty icon disables that setter (None selects eframe's default).
     // Windows installs both sizes directly through winit in app_creator instead.
     #[cfg(target_os = "windows")]
     {
-        template = template.with_icon(egui::IconData::default());
+        viewport = viewport.with_icon(egui::IconData::default());
     }
     // Dock, taskbar, Alt-Tab and launcher icon when running unbundled.
     #[cfg(not(target_os = "windows"))]
-    match eframe::icon_data::from_png_bytes(APP_ICON_PNG) {
-        Ok(icon) => template = template.with_icon(icon),
+    match eframe::icon_data::from_png_bytes(app_icon_png()) {
+        Ok(icon) => viewport = viewport.with_icon(icon),
         Err(e) => log::warn!("app icon: {e}"),
     }
     if integrated {
-        template = template.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
+        // macOS keeps its traffic lights over the app's bar; elsewhere the app's bar is the whole
+        // title bar, with its own caption buttons.
+        viewport = if cfg!(target_os = "macos") {
+            viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false)
+        } else {
+            viewport.with_decorations(false)
+        };
     }
-    if app_frame {
-        // The tab strip is the title bar (pdfcraft_ui_egui::window_controls).
-        template = template.with_decorations(false);
-    }
-    template
-}
-
-/// The window and renderer settings for one run.
-fn native_options(launch: &Launch, renderer: eframe::Renderer) -> eframe::NativeOptions {
-    let viewport = launch.template.clone().with_inner_size([1440.0, 920.0]);
     let persistence_path = settings_dir().map(|d| d.join("app.ron"));
     // Set explicitly, so the renderer never depends on which one eframe defaults to.
     let mut native = eframe::NativeOptions { viewport, persistence_path, renderer, ..Default::default() };
@@ -420,22 +528,57 @@ fn native_options(launch: &Launch, renderer: eframe::Renderer) -> eframe::Native
 /// What the command line asked for, kept so a second run (with OpenGL) can start the same way.
 #[derive(Clone)]
 struct Launch {
+    startup_time: std::time::Instant,
     files: Vec<String>,
     options: Vec<(String, String)>,
-    control_file: Option<String>,
+    /// The control server's port and token, when `--control` asked for one.
+    control: Option<(u16, String)>,
     create_images: bool,
     /// `--combine`: the files go to the Combine files tab.
     combine: bool,
-    integrated: bool,
-    /// The window buttons the app draws, when the desktop leaves the frame to it.
-    window_controls: Option<pdfcraft_ui_egui::window_controls::Layout>,
+    /// Who draws the root window's frame.
+    frame: craft::window::policy::Decision,
+    /// The language the interface starts in, whose fonts are installed with the runtime.
+    lang: pdfcraft_ui_egui::i18n::Lang,
     two_paged: bool,
-    /// Every window's builder ([`window_template`]).
-    template: egui::ViewportBuilder,
+    nightly_watch: nightly_session::Shared,
 }
 
-/// What a later launch of the app hands over: how to wake the UI, and the queue of its requests.
-type Later = Rc<RefCell<Option<(Box<dyn FnOnce(&egui::Context)>, Box<dyn FnMut() -> Vec<pdfcraft_ui_egui::OsEvent>>)>>>;
+impl Launch {
+    /// Whether the app's bar is the title bar.
+    fn integrated(&self) -> bool {
+        !matches!(self.frame.frame, craft::window::policy::Frame::Native)
+    }
+}
+
+/// The language the interface starts in: the last valid `--language`, else the saved preference,
+/// else the system's, as the app applies them once it is created.
+fn startup_lang(saved: Option<&str>, options: &[(String, String)]) -> pdfcraft_ui_egui::i18n::Lang {
+    use pdfcraft_ui_egui::i18n::{AUTO, Lang, normalize_pref};
+    let given = options.iter().rev().filter(|(key, _)| key == "language").find_map(|(_, value)| normalize_pref(value));
+    Lang::from_pref(given.or_else(|| saved.and_then(normalize_pref)).unwrap_or(AUTO))
+}
+
+/// Installs the framework runtime on eframe's context, with the root window's frame and the
+/// interface fonts of `lang`. Once per context, before the app is built.
+fn install_runtime(
+    cc: &eframe::CreationContext<'_>,
+    frame: craft::window::policy::Decision,
+    lang: pdfcraft_ui_egui::i18n::Lang,
+) -> Result<(), String> {
+    use craft::host::target::{Backend, ShellInfo};
+    use craft::ui::InstallSpec;
+    use craft::window::system::SystemWindows;
+    let ctx = cc.egui_ctx.clone();
+    let system = craft::ui::runtime::env::SystemReader::start(move || ctx.request_repaint());
+    let spec = InstallSpec::new(ShellInfo::default().backend(Backend::from_env()), std::sync::Arc::new(SystemWindows))
+        .system(system)
+        .app_id(app_id())
+        .frame(frame);
+    craft::ui::shell::embed::install(&cc.egui_ctx, spec, &pdfcraft_ui_egui::fonts::ui_fonts(lang))
+        .map(drop)
+        .map_err(|error| format!("the runtime could not be installed: {error}"))
+}
 
 /// Decode `png` as a [`winit::window::Icon`] for the Windows taskbar and Alt+Tab (`ICON_BIG`).
 #[cfg(target_os = "windows")]
@@ -469,7 +612,7 @@ fn install_taskbar_icon(png: &[u8], set: impl FnOnce(winit::window::Icon)) {
 #[cfg(target_os = "windows")]
 fn set_taskbar_icon(window: &winit::window::Window) {
     use winit::platform::windows::{IconExtWindows as _, WindowExtWindows as _};
-    install_taskbar_icon(APP_ICON_PNG, |icon| window.set_taskbar_icon(Some(icon)));
+    install_taskbar_icon(app_icon_png(), |icon| window.set_taskbar_icon(Some(icon)));
     // The title bar's icon: the small image drawn for this scale in the exe's own icon (build.rs).
     let side = (16.0 * window.scale_factor()).round().clamp(16.0, 256.0) as u32;
     match winit::window::Icon::from_resource(1, Some(winit::dpi::PhysicalSize::new(side, side))) {
@@ -482,87 +625,89 @@ fn set_taskbar_icon(window: &winit::window::Window) {
 fn app_creator<'a>(
     launch: Launch,
     started: Rc<Cell<bool>>,
-    later: Later,
+    instance: Option<&'a single_instance::Server>,
     #[cfg(target_os = "macos")] apple_events: &'a apple_events::AppleEvents,
 ) -> eframe::AppCreator<'a> {
-    let Launch { files, options, control_file, create_images, combine, integrated, window_controls, two_paged, template } = launch;
+    let Launch { startup_time, files, options, control, create_images, combine, frame, lang, two_paged, nightly_watch } = launch;
     Box::new(move |cc| {
         started.set(true);
-        let mut app = PdfCraftApp::new();
-        // PeDeeFe keeps the window clear: the tool panel starts closed on a first run (a saved
-        // choice replaces it), and only the page thumbnails of a document with several pages
-        // open by themselves.
-        app.left_open = false;
-        app.pages_panel_only = true;
+        startup_stage(startup_time, "renderer ready, installing fonts and runtime");
+        install_runtime(cc, frame, lang)?;
+        let ctx = cc.egui_ctx.clone();
+        let wake = craft::host::Wake::new(move || ctx.request_repaint());
+        // Files a second launch hands over arrive through the single-instance server.
+        // PLAN: assumed single_instance::Server::connect(&self, &egui::Context) -> FileIntake and apple_events::AppleEvents::connect(&self, IntakeSender, &egui::Context) (pdf-shell-w6).
+        let intake = match instance {
+            Some(server) => server.connect(&cc.egui_ctx),
+            None => craft::platform::open::FileIntake::new(wake).0,
+        };
+        // Finder, Open With and the Dock deliver files as Apple events, not arguments; each frame
+        // drains them into the intake.
+        #[cfg(target_os = "macos")]
+        let apple_events_poll = apple_events.connect(intake.sender(), &cc.egui_ctx);
+        startup_stage(startup_time, "initializing application and recovery");
+        let mut app = PdfCraftApp::with_intake(&cc.egui_ctx, intake);
+        #[cfg(target_os = "linux")]
+        if let Some(window) = cc.winit_window() {
+            use raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
+            if window.display_handle().is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_))) {
+                app.use_wayland_clipboard(&cc.egui_ctx);
+            }
+        }
+        let exit_watch = nightly_watch.clone();
+        app.at_exit = Some(Box::new(move || nightly_session::finish_once(&exit_watch, true)));
+        #[cfg(target_os = "macos")]
+        {
+            app.os_events = Some(apple_events_poll);
+        }
         // First start (or settings from before Units existed): the region's unit.
         app.units = pdfcraft_ui_egui::units::Unit::system();
-        #[cfg(target_os = "linux")]
-        app.enable_desktop_theme();
         // The system's reopen-windows choice (macOS) starts the preference; a saved choice replaces it.
         app.reopen_last_session = reopen::system_default();
-        if let Some(json) = cc.storage.and_then(|s| s.get_string(STORAGE_KEY).or_else(|| s.get_string(LEGACY_STORAGE_KEY))) {
-            app.restore(&json);
-        }
+        startup_stage(startup_time, "applying preferences");
+        // PeDeeFe keeps the window clear: the tool panel starts closed on a first run (a saved
+        // layout replaces it), and only the page thumbnails of a document with several pages
+        // open by themselves.
+        app.set_left_open(false);
+        app.pages_panel_only = true;
+        let settings = pdfcraft_ui_egui::settings::open();
+        app.apply_settings(settings.get());
+        app.attach_settings(settings);
         // First start (or no language chosen yet): ask English or Portuguese. A `--language`
         // option below answers it instead.
         app.ask_language_if_unset();
-        app.window_state = pdfcraft_ui_egui::window_state::WindowState::started_with(cc.storage);
-        app.integrated_titlebar = integrated;
-        app.window_controls = window_controls;
-        app.system_text_scale = text_scale::system();
-        // Windows' Animation effects setting, which Preferences ▸ Animation effects follows unless
-        // it is set to On or Off.
         #[cfg(target_os = "windows")]
-        {
-            if let Some(window) = cc.winit_window() {
-                set_taskbar_icon(window);
-            }
-            app.motion.source = Some(motion::source());
+        if let Some(window) = cc.winit_window() {
+            window_placement::restore(window);
+            set_taskbar_icon(window);
         }
+        // PeDeeFe's updates come from its own GitHub releases (updates.rs): asked in the background
+        // at start, unless turned off in Preferences ▸ Updates or an agent drives the app.
         app.update_source = Some(std::sync::Arc::new(updates::latest_release));
         // Download and install from the app: Windows (elsewhere the release page opens).
         if cfg!(windows) {
             app.update_installer = Some(updates::installer());
         }
-        app.window_template = template;
+        app.set_startup_update_check(!is_nightly() && control.is_none());
         app.printer_source = Some(pdfcraft_ui_egui::system_printers());
         app.os_key_store_ids = cfg!(any(target_os = "macos", target_os = "windows"));
-        // Files from Finder (macOS) and from later launches of the app.
+        // The native menu bar. Its Quit (⌘Q) closes the window rather than ending the process as
+        // winit's does (#1136), so the close path asks about unsaved changes, as for the close
+        // button.
         #[cfg(target_os = "macos")]
-        let mut apple = apple_events.connect(&cc.egui_ctx);
-        let mut later = later.borrow_mut().take().map(|(wake, events)| {
-            wake(&cc.egui_ctx);
-            events
-        });
-        app.os_events = Some(Box::new(move || {
-            #[cfg(target_os = "macos")]
-            let mut events = apple();
-            #[cfg(not(target_os = "macos"))]
-            let mut events = Vec::new();
-            if let Some(poll) = later.as_mut() {
-                events.extend(poll());
-            }
-            events
-        }));
-        #[cfg(target_os = "macos")]
-        {
-            // The native menu bar. Its Quit (⌘Q) closes the window rather than ending the process as
-            // winit's does (#1136), so `guard_quit` asks about unsaved changes, as for the close
-            // button.
-            if !app.install_native_menu(&cc.egui_ctx) {
-                log::warn!("couldn't install the macOS menu bar; the menus stay in the window");
-            }
+        if !app.install_native_menu(&cc.egui_ctx) {
+            log::warn!("couldn't install the macOS menu bar; the menus stay in the window");
         }
-        if let Some(file) = &control_file {
-            let client = app.attach_control(&cc.egui_ctx);
-            open_control_channel(file, pdfcraft_ui_egui::control::serve(client))?;
+        // `--control` was asked for: carrying on without the server would leave a script driving
+        // nothing, so a port that can't be listened on stops the launch before any document opens.
+        if let Some((port, token)) = &control {
+            let host = craft::ui::runtime::windows::WindowHost::of(&cc.egui_ctx);
+            let (requests, listening) =
+                craft::automation::server::listen(*port, token.clone(), host).map_err(|e| format!("--control {port}: {e}"))?;
+            app.attach_control(craft::automation::ControlChannel::new(requests), Some(listening));
         }
-        // Autosave unsaved changes; offer to recover documents a crashed session left behind.
-        if let Some(dir) = pdfcraft_ui_egui::RecoveryStore::default_dir() {
-            app.enable_recovery(pdfcraft_ui_egui::RecoveryStore::new(dir));
-        }
-        // The OCR Verify screen stores its per-language dictionary beside recovery data.
-        app.ocr_verify.dictionary_dir = pdfcraft_ui_egui::default_dictionary_dir();
+        // The OCR Verify screen stores its per-language dictionary in the data folder.
+        app.ocr_verify.dictionary_dir = pdfcraft_ui_egui::settings::dictionary_dir();
         if let Some(state) = &cc.wgpu_render_state {
             let adapter = state.adapter.get_info();
             let max_texture_dimension_2d = state.device.limits().max_texture_dimension_2d;
@@ -577,20 +722,18 @@ fn app_creator<'a>(
             log::info!("renderer: OpenGL (glow)");
         }
         // A portable marker whose data folder can't be written (#157): say where settings went.
-        if let Some(w) = &pdfcraft_ui_egui::portable::current().unwritable {
-            app.notify_fmt(
-                "Portable mode is off: {folder} can't be written ({error}). Settings are kept in your user folder instead.",
-                &[("folder", &w.folder.display().to_string()), ("error", &w.error)],
-            );
+        if let Some(warning) = &pdfcraft_ui_egui::settings::resolution().warning {
+            app.notify(warning.clone());
         }
+        startup_stage(startup_time, "restoring session and opening requested documents");
         let defer_layout = two_paged && !files.is_empty() && !create_images;
         if create_images {
-            if let Err(e) = app.begin_image_import_paths(&files) {
+            if let Err(e) = app.begin_image_import_paths(&cc.egui_ctx, &files) {
                 app.notify(e);
             }
         } else if combine {
             app.reopen_last_files(&[]);
-            app.combine_paths(&files);
+            app.combine_paths(&cc.egui_ctx, &files);
         } else {
             // With the preference on, last session's files come back first; files named on
             // the command line open after them, in front (#442).
@@ -598,20 +741,13 @@ fn app_creator<'a>(
             startup::open_files(&mut app, &files, two_paged);
         }
         for (k, v) in options {
-            let result = if defer_layout && k == "layout" { app.set_launch_layout(&v) } else { app.set_option(&k, &v) };
+            let result = if defer_layout && k == "layout" { app.set_launch_layout(&v) } else { app.set_option(&cc.egui_ctx, &k, &v) };
             if let Err(e) = result {
                 log::warn!("--{k} {v}: {e}");
             }
         }
-        // Fonts and theme now, so the first frame (the one the window appears with) is the
-        // interface rather than an empty window.
-        app.prepare(&cc.egui_ctx);
-        // In the background, unless turned off in Preferences ▸ Updates. Not for sessions an agent
-        // drives (`--control`).
-        if control_file.is_none() {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            app.start_automatic_update_check(now);
-        }
+        startup_stage(startup_time, "entering UI event loop");
+        app.startup_time = Some(startup_time);
         Ok(Box::new(app))
     })
 }
@@ -624,131 +760,6 @@ fn notify_software_renderer(app: &mut PdfCraftApp, device_type: eframe::wgpu::De
     if device_type == eframe::wgpu::DeviceType::Cpu {
         app.notify_tr("PdfCraft is drawing without a graphics processor, so it may be slow. Updating the graphics driver may help.");
     }
-}
-
-/// Publish a started control channel in `file`.
-///
-/// A failure stops the app. `--control` was asked for, so carrying on without it would leave a
-/// script driving nothing, and the file that couldn't be replaced may be another user's, planted
-/// at a shared path such as `/tmp/pc.json` to receive the commands. This runs before any document
-/// opens, so nothing is lost.
-fn open_control_channel(file: &str, endpoint: std::io::Result<pdfcraft_ui_egui::control::Endpoint>) -> Result<(), String> {
-    match endpoint.and_then(|ep| write_control_file(file, ep.port, &ep.token).map(|()| ep.port)) {
-        // Never the token (app-agents.md rule 14): it stays in the owner-only file.
-        Ok(port) => {
-            log::info!("UI control channel on 127.0.0.1:{port} (connection details in {file})");
-            Ok(())
-        }
-        Err(e) => {
-            // cmd.exe doesn't expand `~` (#3922).
-            let example = if cfg!(windows) { r"%USERPROFILE%\.pdfcraft-control.json" } else { "~/.pdfcraft-control.json" };
-            let message = format!("--control {file}: {e}. Use a control file in a folder only you can write, such as {example}");
-            log::error!("{message}");
-            Err(message)
-        }
-    }
-}
-
-/// Write the control endpoint so that only the current user can read the token.
-///
-/// The JSON goes to a new file, created fresh and owner-only, which then replaces `path`. On Unix
-/// the file sits next to `path` with mode 0600. On Windows it sits in a new folder next to `path`
-/// whose access list, of this user and SYSTEM only, it inherits when it is created, so no other
-/// account can open it at any time (#3922; review on #3956). Opening `path` itself would follow a
-/// link planted there and truncate whatever it points at; a rename replaces the link and leaves
-/// its target alone. A reader polling for the file also never sees it half-written.
-fn write_control_file(path: &str, port: u16, token: &str) -> std::io::Result<()> {
-    use std::io::ErrorKind;
-    let json = serde_json::json!({ "port": port, "token": token, "pid": std::process::id() }).to_string();
-    let path = std::path::Path::new(path);
-    let name = path.file_name().ok_or_else(|| std::io::Error::new(ErrorKind::InvalidInput, "not a file name"))?;
-    // Windows: the user's SID, read once for the private folder and for the file in it, since each
-    // lookup starts `whoami` (review on #3956).
-    #[cfg(windows)]
-    let me = pdfcraft_platform::owner_only::current_user_sid()?;
-    #[cfg(windows)]
-    let restrict = |file: &std::path::Path| pdfcraft_platform::owner_only::restrict_to_owner(file, &me);
-    #[cfg(not(windows))]
-    let restrict = |_: &std::path::Path| Ok::<(), std::io::Error>(());
-    // Unpredictable suffixes, so the name can't be planted in advance. `RandomState` is keyed from
-    // the operating system's random source.
-    let random = std::hash::RandomState::new();
-    for i in 0..16u32 {
-        let mut staged = std::ffi::OsString::from(".");
-        staged.push(name);
-        staged.push(format!(".{:016x}.tmp", std::hash::BuildHasher::hash_one(&random, i)));
-        let staged = path.with_file_name(staged);
-        // Windows: a file created next to `path` would inherit that folder's access list, which may
-        // let other users read it, and restricting it afterwards leaves a window in which one of
-        // them opens a handle; Windows checks access only when a handle is opened, so a later
-        // change of the list doesn't revoke it. The file is created in a private folder instead,
-        // and that folder is removed once the file has left it.
-        #[cfg(windows)]
-        let (staging, staged) = {
-            match pdfcraft_platform::owner_only::create_private_dir(&staged, &me) {
-                Ok(()) => {}
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                // As for a file below: something at the name we may not open still takes it.
-                Err(e) if e.kind() == ErrorKind::PermissionDenied && staged.symlink_metadata().is_ok() => continue,
-                Err(e) => return Err(e),
-            }
-            let file = staged.join(name);
-            (staged, file)
-        };
-        let done = stage_control_file(&staged, path, &json, &restrict);
-        #[cfg(windows)]
-        let _ = std::fs::remove_dir(&staging);
-        match done {
-            Some(done) => return done,
-            None => continue,
-        }
-    }
-    Err(std::io::Error::new(ErrorKind::AlreadyExists, "no free name for the control file's temporary copy"))
-}
-
-/// Create `staged` fresh and owner-only, `restrict` it, write `json` to it and rename it to `path`.
-/// `None` when something already has the name, so the caller tries another. On any other failure
-/// the new file is removed and nothing is left at `path`'s side.
-fn stage_control_file(
-    staged: &std::path::Path,
-    path: &std::path::Path,
-    json: &str,
-    restrict: &dyn Fn(&std::path::Path) -> std::io::Result<()>,
-) -> Option<std::io::Result<()>> {
-    use std::io::{ErrorKind, Write};
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let file = match opts.open(staged) {
-        Ok(f) => f,
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => return None,
-        // Windows refuses `create_new` on a folder with "access denied"; the name is taken all
-        // the same. A folder we can't write to, with nothing at the name, still fails here.
-        Err(e) if e.kind() == ErrorKind::PermissionDenied && staged.symlink_metadata().is_ok() => return None,
-        Err(e) => return Some(Err(e)),
-    };
-    // Windows: the file inherited the private folder's list. It also gets a list of its own, so it
-    // stays private wherever the rename puts it, and that is checked before the token is written;
-    // nothing is written if that fails (#3922). Unix has mode 0600 above, and `restrict` does nothing.
-    if let Err(e) = restrict(staged) {
-        drop(file);
-        let _ = std::fs::remove_file(staged);
-        return Some(Err(e));
-    }
-    // The block closes the file before it is renamed.
-    let written = {
-        let mut file = file;
-        file.write_all(json.as_bytes())
-    };
-    let done = written.and_then(|()| std::fs::rename(staged, path));
-    if done.is_err() {
-        let _ = std::fs::remove_file(staged);
-    }
-    Some(done)
 }
 
 /// How wgpu finds a GPU. Each choice yields to its wgpu environment variable.
@@ -797,21 +808,36 @@ fn configure_gpu(native: &mut eframe::NativeOptions) {
         descriptor.required_limits = surface_texture_limits(descriptor.required_limits, &adapter.limits());
         descriptor
     });
-    if std::env::var_os("WGPU_POWER_PREF").is_none() {
+    let power_chosen = std::env::var_os("WGPU_POWER_PREF").is_some();
+    let explicit_renderer = renderer_choice(std::env::var("PDFCRAFT_RENDERER").ok().as_deref()) == RendererChoice::Wgpu;
+    if !power_chosen {
         setup.power_preference = eframe::wgpu::PowerPreference::LowPower;
         let displays = display_gpus();
         let compositor = compositor_gpu::compositor_gpu();
-        if !displays.is_empty() || compositor.is_some() {
+        // Always on Windows, so that an OpenGL-only GPU is declined (`wgpu_draws_with`) even when
+        // no display names its GPU, as over Remote Desktop; `pick_adapter` then ranks by kind,
+        // most frugal first, as wgpu's own low-power choice does.
+        if !displays.is_empty() || compositor.is_some() || cfg!(target_os = "windows") {
+            let backend_chosen = explicit_renderer || std::env::var_os("WGPU_BACKEND").is_some();
             setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters, surface| {
                 let usable: Vec<&eframe::wgpu::Adapter> = adapters.iter().filter(|a| surface.is_none_or(|s| a.is_surface_supported(s))).collect();
-                let infos: Vec<(u32, u32, eframe::wgpu::DeviceType)> = usable
+                let infos: Vec<(u32, u32, eframe::wgpu::DeviceType, eframe::wgpu::Backend)> = usable
                     .iter()
                     .map(|a| {
                         let info = a.get_info();
-                        (info.vendor, info.device, info.device_type)
+                        (info.vendor, info.device, info.device_type, info.backend)
                     })
                     .collect();
                 let picked = pick_adapter(&infos, &displays, compositor).and_then(|i| usable.get(i)).map(|a| (*a).clone());
+                if let Some(a) = &picked
+                    && !wgpu_draws_with(a.get_info().backend, cfg!(target_os = "windows"), backend_chosen)
+                {
+                    log::warn!(
+                        "wgpu found no Direct3D 12 adapter for {}, only its OpenGL backend: drawing with eframe's OpenGL renderer instead",
+                        a.get_info().name
+                    );
+                    return Err("wgpu would draw through its OpenGL backend".to_string());
+                }
                 match &picked {
                     // Which GPU draws is the first question when a window stays black (#8, #378, #445).
                     Some(a) => {
@@ -824,12 +850,34 @@ fn configure_gpu(native: &mut eframe::NativeOptions) {
             }));
         }
     }
-    if cfg!(target_os = "windows") && std::env::var_os("WGPU_BACKEND").is_none() {
-        setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12 | eframe::wgpu::Backends::GL;
+    if let Some(backends) =
+        automatic_windows_backends(cfg!(target_os = "windows"), std::env::var_os("WGPU_BACKEND").is_some(), power_chosen, explicit_renderer)
+    {
+        setup.instance_descriptor.backends = backends;
     }
     if cfg!(target_os = "windows") {
         setup.instance_descriptor.backend_options.dx12.presentation_system = dx12_presentation(eframe::wgpu::Dx12SwapchainKind::from_env());
     }
+}
+
+/// A power preference delegates adapter ranking to wgpu, bypassing the selector that declines
+/// its OpenGL surface on Windows. Auto mode must then try DX12 alone before native OpenGL.
+fn automatic_windows_backends(windows: bool, explicit_backend: bool, power_chosen: bool, explicit_renderer: bool) -> Option<eframe::wgpu::Backends> {
+    use eframe::wgpu::Backends;
+    if !windows || explicit_backend {
+        return None;
+    }
+    Some(if power_chosen && !explicit_renderer { Backends::DX12 } else { Backends::DX12 | Backends::GL })
+}
+
+/// Whether wgpu should draw with the adapter it picked on `backend`. On Windows (`windows`) wgpu
+/// reaches its OpenGL backend only for a GPU with no Direct3D 12 driver, such as Intel's Ivy
+/// Bridge, and there that backend fails in `Surface::configure` a few seconds after the window
+/// opens: too late for the start-up retry with OpenGL, so the app closed (#519, #4134, #5553).
+/// eframe's own OpenGL renderer works on the same GPUs, so wgpu declines and that retry takes over.
+/// An explicit `PDFCRAFT_RENDERER=wgpu` or `WGPU_BACKEND` selection (`backend_chosen`) is kept.
+fn wgpu_draws_with(backend: eframe::wgpu::Backend, windows: bool, backend_chosen: bool) -> bool {
+    !(windows && backend == eframe::wgpu::Backend::Gl && !backend_chosen)
 }
 
 /// How Direct3D 12 presents on Windows: through a DirectComposition visual (issue #2738), unless
@@ -959,14 +1007,25 @@ fn linux_display_gpus(drm: &std::path::Path) -> Vec<DisplayGpu> {
 /// primary display (a hybrid laptop's panel, #8; the primary display on Windows, #378), or else,
 /// with no primary display known (a Linux desktop with a monitor on each GPU, #445), the discrete
 /// one. Otherwise the most frugal kind: integrated, discrete, other, virtual, software.
-fn pick_adapter(adapters: &[(u32, u32, eframe::wgpu::DeviceType)], displays: &[DisplayGpu], compositor: Option<(u32, u32)>) -> Option<usize> {
-    use eframe::wgpu::DeviceType;
+///
+/// On Windows wgpu offers a Direct3D 12 GPU through OpenGL too, and declines OpenGL there
+/// (`wgpu_draws_with`), so an OpenGL adapter comes after another adapter of its vendor. wgpu's
+/// OpenGL adapter has no device id and guesses its kind (every Intel GPU is integrated), so it is
+/// matched by vendor alone, before its kind is compared: an Intel discrete GPU's Direct3D 12
+/// adapter beats its own OpenGL one. A GPU with only OpenGL (Intel's Ivy Bridge) still beats the
+/// software adapter, Microsoft's.
+fn pick_adapter(
+    adapters: &[(u32, u32, eframe::wgpu::DeviceType, eframe::wgpu::Backend)],
+    displays: &[DisplayGpu],
+    compositor: Option<(u32, u32)>,
+) -> Option<usize> {
+    use eframe::wgpu::{Backend, DeviceType};
     let display = |pci: (u32, u32)| displays.iter().find(|g| g.pci == pci);
     let multi_gpu_desktop = displays.len() > 1 && !displays.iter().any(|g| g.primary);
     adapters
         .iter()
         .enumerate()
-        .min_by_key(|(_, (vendor, device, kind))| {
+        .min_by_key(|(_, (vendor, device, kind, backend))| {
             let shown = display((*vendor, *device));
             let drives_display = shown.is_some();
             let drives_primary = shown.is_some_and(|g| g.primary);
@@ -980,10 +1039,40 @@ fn pick_adapter(adapters: &[(u32, u32, eframe::wgpu::DeviceType)], displays: &[D
                 DeviceType::VirtualGpu => 4,
                 DeviceType::Cpu => 5,
             };
-            (compositor != Some((*vendor, *device)), !drives_display, !drives_primary, rank)
+            let gl = *backend == Backend::Gl;
+            let vendor_has_more = gl && adapters.iter().any(|(v, _, _, b)| v == vendor && *b != Backend::Gl);
+            (compositor != Some((*vendor, *device)), !drives_display, !drives_primary, vendor_has_more, rank, gl)
         })
         .map(|(i, _)| i)
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod nightly_bootstrap_tests {
+    use super::{
+        APP_ICON_PNG, APP_ID, app_icon_png, app_id, app_title, built_version, initialize_nightly_process_identity, is_nightly, nightly_version_line,
+        refusal_dialog,
+    };
+    use crate::build_flavor::BuildFlavor;
+
+    #[test]
+    fn stable_defaults_and_nightly_version_line() {
+        assert!(!is_nightly());
+        assert_eq!(app_id(), APP_ID);
+        assert_eq!(app_title(), "PeDeeFe");
+        assert_eq!(app_icon_png(), APP_ICON_PNG);
+        assert!(!built_version().is_empty());
+        assert_eq!(nightly_version_line(), format!("PeDeeFe {} (nightly-v1)", built_version()));
+        assert!(initialize_nightly_process_identity().is_ok());
+    }
+
+    #[test]
+    fn refusal_dialog_never_blocks_macos_or_headless_or_stable() {
+        assert!(refusal_dialog(BuildFlavor::NightlyV1, true, false));
+        assert!(!refusal_dialog(BuildFlavor::NightlyV1, true, true));
+        assert!(!refusal_dialog(BuildFlavor::NightlyV1, false, false));
+        assert!(!refusal_dialog(BuildFlavor::Stable, true, false));
+    }
+}
