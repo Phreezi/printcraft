@@ -8,6 +8,20 @@ instala-se por cima da anterior (Preferências › Atualizações, ou o aviso ao
 
 (Nada por agora.)
 
+## Feito a 03/12
+
+1. **Imprimir: carregar no campo das páginas escolhe "Páginas".** Antes o campo estava desligado
+   enquanto não se escolhia "Páginas"; agora um clique (ou escrever) no campo escolhe logo
+   "Páginas", e escolher "Páginas" põe o cursor no campo.
+2. **Imprimir: menos espaço vazio em "Dimensionamento e processamento de páginas".** A caixa de
+   Tamanho fica só com as duas linhas (Ajustar… e Escala personalizada); as outras abas crescem
+   só o que precisam.
+3. **Versão para Mac.** A versão de teste passa a trazer também `pedeefe-…-macos-universal.dmg`
+   (Apple Silicon e Intel): abrir o DMG e arrastar o PeDeeFe para Aplicações. Não está
+   notarizada pela Apple (não há certificado de programador), por isso da primeira vez é preciso
+   botão direito no PeDeeFe › Abrir (ou Definições do Sistema › Privacidade e segurança › Abrir
+   na mesma). Os testes automáticos correm também num Mac (GitHub Actions).
+
 ## Feito a 23/11 (terceira junção com o PdfCraft original)
 
 1. **Junção com o PdfCraft de 23/11** (mais cerca de 2240 alterações desde 7/11). Mantém-se tudo o
