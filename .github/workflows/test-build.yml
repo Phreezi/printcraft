@@ -17,8 +17,9 @@
 # macOS (2026-12): the same run also builds PeDeeFe.app for macOS (universal: Apple silicon and
 # Intel) on a DMG, ad-hoc signed and not notarized (no Apple developer certificate): the first open
 # needs right-click ▸ Open, or System Settings ▸ Privacy & Security ▸ Open Anyway. And it runs the
-# workspace's tests on a macOS runner ("macOS tests"); they don't hold up the release, their result
-# is in the run. `what: macos-tests` runs only those tests, without building or publishing.
+# workspace's tests ("macOS tests"). Both run on João's Mac mini, a self-hosted runner with the
+# labels `self-hosted` and `macOS` registered on this repository; they don't hold up the release:
+# the Windows build publishes first and the DMG is added to it (with its SHA256SUMS line) later. `what: macos-tests` runs only those tests, without building or publishing.
 name: Test build (Windows)
 
 on:
@@ -96,7 +97,9 @@ jobs:
   macos:
     name: macOS app (DMG, universal)
     if: github.repository != 'storytold/pdfcraft' && inputs.what != 'macos-tests'
-    runs-on: macos-latest
+    # João's Mac mini (a self-hosted runner registered on this repository), not GitHub's macOS
+    # machines: no Actions minutes, and no waiting for GitHub's capacity.
+    runs-on: [self-hosted, macOS]
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -133,7 +136,7 @@ jobs:
   macos-tests:
     name: macOS tests
     if: github.repository != 'storytold/pdfcraft'
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS]
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -165,10 +168,10 @@ jobs:
 
   publish:
     name: Publish the test release
-    needs: [windows, macos]
-    # The Windows build is what updates need; the macOS app joins the release when its runner
-    # came (macOS runners are sometimes not available at all).
-    if: always() && needs.windows.result == 'success'
+    needs: [windows]
+    # The Windows build is what updates need: it publishes as soon as it is ready. The macOS app
+    # joins the same release afterwards (`macos-release`), whenever the Mac has built it.
+    if: needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -180,11 +183,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: pedeefe-windows-x64
-          path: artifacts
-      - uses: actions/download-artifact@v4
-        if: needs.macos.result == 'success'
-        with:
-          name: pedeefe-macos
           path: artifacts
       - name: Create the release (or replace its files on a re-run)
         working-directory: artifacts
@@ -211,3 +209,33 @@ jobs:
             | grep -E -- '-test\.[0-9]+$' | tail -n +11 | while read -r old; do
               gh release delete "$old" --yes --cleanup-tag
             done
+
+  macos-release:
+    name: Add the macOS app to the release
+    needs: [windows, publish, macos]
+    if: needs.publish.result == 'success' && needs.macos.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.windows.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pedeefe-macos
+          path: artifacts
+      - name: Upload the DMG and add it to SHA256SUMS
+        working-directory: artifacts
+        run: |
+          tag="v$VERSION"
+          gh release download "$tag" --pattern SHA256SUMS --dir ../sums
+          for f in *.dmg; do
+            grep -v -- "  $f\$" ../sums/SHA256SUMS >../sums/next || true
+            sha256sum -- "$f" >>../sums/next
+            mv ../sums/next ../sums/SHA256SUMS
+          done
+          cat ../sums/SHA256SUMS
+          gh release upload "$tag" --clobber -- *.dmg ../sums/SHA256SUMS
+          echo "Added the macOS app to [$tag](https://github.com/$GH_REPO/releases/tag/$tag)" >>"$GITHUB_STEP_SUMMARY"

@@ -33,8 +33,10 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   newest 10 test releases.
 - Since 2026-12 the same run also builds the macOS app (`packaging/macos/package.sh --arch
   universal`, ad-hoc signed, not notarized: `pedeefe-<version>-macos-universal.dmg` in the same
-  release) and runs `cargo test --workspace` on `macos-latest` ("macOS tests", not blocking the
-  release). Input `what: macos-tests` runs only those tests. João also tries builds on a Mac mini.
+  release, added by the `macos-release` job after the Windows build has published) and runs
+  `cargo test --workspace` ("macOS tests", not blocking the release). Both Mac jobs run on João's
+  Mac mini as a self-hosted runner (`runs-on: [self-hosted, macOS]`, registered on this repository;
+  GitHub's macOS machines were often unavailable). Input `what: macos-tests` runs only the tests.
 - The installed app updates itself from those releases: `crates/ui-egui/src/platform/updates.rs`
   (UI: the prompt at every start, the Updates window of Help ▸ Check for updates, version compare;
   the automatic check's switch is upstream's Preferences ▸ General row) and
