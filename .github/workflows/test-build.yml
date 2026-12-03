@@ -13,10 +13,22 @@
 # (crates/ui-egui/src/updates.rs). The MSI keeps the numeric part, and same-version upgrades are
 # allowed, so each build replaces the previous one. Builds are unsigned (Windows SmartScreen asks
 # once per download). The newest 10 test releases are kept.
+#
+# macOS (2026-12): the same run also builds PeDeeFe.app for macOS (universal: Apple silicon and
+# Intel) on a DMG, ad-hoc signed and not notarized (no Apple developer certificate): the first open
+# needs right-click ▸ Open, or System Settings ▸ Privacy & Security ▸ Open Anyway. And it runs the
+# workspace's tests on a macOS runner ("macOS tests"); they don't hold up the release, their result
+# is in the run. `what: macos-tests` runs only those tests, without building or publishing.
 name: Test build (Windows)
 
 on:
   workflow_dispatch:
+    inputs:
+      what:
+        description: "all = build Windows + macOS, publish, run macOS tests; macos-tests = only the macOS tests"
+        type: choice
+        options: [all, macos-tests]
+        default: all
 
 permissions:
   contents: read
@@ -34,7 +46,7 @@ jobs:
   windows:
     name: Windows x64 installer
     # The PeDeeFe fork only: PdfCraft itself has its own release pipeline (release.yml).
-    if: github.repository != 'storytold/pdfcraft'
+    if: github.repository != 'storytold/pdfcraft' && inputs.what != 'macos-tests'
     runs-on: windows-latest
     timeout-minutes: 120
     outputs:
@@ -81,9 +93,79 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  macos:
+    name: macOS app (DMG, universal)
+    if: github.repository != 'storytold/pdfcraft' && inputs.what != 'macos-tests'
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out craft-fonts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-build-macos-universal
+      - name: Version this build
+        id: v
+        run: |
+          base="$(awk '/^\[/ { p = ($0 == "[workspace.package]"); next } p && $1 == "version" { gsub(/[" ]/, "", $3); print $3; exit }' Cargo.toml)"
+          echo "version=${base%%-*}-test.${{ github.run_number }}" >>"$GITHUB_OUTPUT"
+      - name: Build and package (ad-hoc signed)
+        env:
+          PDFCRAFT_VERSION: ${{ steps.v.outputs.version }}
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+          CRAFT_FONTS_REQUIRED: "1"
+        run: ./packaging/macos/package.sh --arch universal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pedeefe-macos
+          path: dist/release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-tests:
+    name: macOS tests
+    if: github.repository != 'storytold/pdfcraft'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out craft-fonts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: storytold/craft-fonts
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+          path: craft-fonts
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-macos
+      # Every test, and all of their failures in one run (as PdfCraft's nightly macOS run).
+      - name: cargo test --workspace
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log; exit "${PIPESTATUS[0]}"
+      - name: Failures
+        if: always()
+        run: |
+          { echo "### macOS test failures"; echo '```'; grep -E "^test .* FAILED$|^    [a-z_:0-9]+$|test result:" test.log | grep -v "ok. 0 passed" | head -200; echo '```'; } >>"$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-test-log
+          path: test.log
+          retention-days: 14
+
   publish:
     name: Publish the test release
-    needs: windows
+    needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,6 +177,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: pedeefe-windows-x64
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: pedeefe-macos
           path: artifacts
       - name: Create the release (or replace its files on a re-run)
         working-directory: artifacts
@@ -108,7 +194,7 @@ jobs:
           tag="v$VERSION"
           notes="Test build of \`$GITHUB_REF_NAME\` at $GITHUB_SHA.
 
-          Download \`pedeefe-$VERSION-windows-x64.msi\` and run it: it installs PeDeeFe (or replaces an earlier test build) next to any official PdfCraft. The build is unsigned, so Windows SmartScreen may ask: choose *More info ▸ Run anyway*. The portable zip needs no installation. An installed PeDeeFe can also update itself: *Preferences ▸ Updates ▸ Download and install* (it checks the file against \`SHA256SUMS\`)."
+          Download \`pedeefe-$VERSION-windows-x64.msi\` and run it: it installs PeDeeFe (or replaces an earlier test build) next to any official PdfCraft. The build is unsigned, so Windows SmartScreen may ask: choose *More info ▸ Run anyway*. The portable zip needs no installation. On a Mac, open \`pedeefe-$VERSION-macos-universal.dmg\` and drag PeDeeFe to Applications; the build is not notarized, so the first time right-click PeDeeFe ▸ Open (or System Settings ▸ Privacy & Security ▸ Open Anyway). An installed PeDeeFe can also update itself: *Preferences ▸ Updates ▸ Download and install* (it checks the file against \`SHA256SUMS\`)."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" --clobber -- *
           else
