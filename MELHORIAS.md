@@ -1,7 +1,7 @@
 # PeDeeFe: lista de melhorias
 
-A lista de pedidos de melhorias. A ronda de 03/12 juntou pela quarta vez o código original
-(PdfCraft 0.23.1); as de 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
+A lista de pedidos de melhorias. A ronda de 11/12 juntou pela quinta vez o código original
+(PdfCraft de 11/12); as de 03/12, 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
 cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
 
 ## Por fazer
@@ -15,6 +15,22 @@ cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
    - arrastar um separador para fora para abrir outra janela (há a vista dividida do PdfCraft).
 2. **Aparência: o tema chamado "ArtCraft"** em Preferências › Aparência vem da biblioteca do
    PdfCraft; mudar-lhe o nome precisa de uma alteração nessa biblioteca.
+
+## Feito a 11/12 (quinta junção com o PdfCraft original)
+
+1. **Imprimir em A4 sempre por omissão.** O diálogo Imprimir abre sempre em A4, mesmo que a
+   impressão anterior tenha sido em A3 (no PeDeeFe, nesta ou numa sessão anterior). O papel deixa
+   de ficar guardado; a impressora, frente e verso, cor e qualidade continuam a ser lembradas.
+2. **Impressão Rápida sempre em A4.** A impressão a partir do Explorador ou do Outlook usa sempre
+   A4; uma página maior (um desenho em A3, por exemplo) é ajustada ao A4. Antes passava para A3
+   quando a página era maior do que A4. O tamanho do papel vai sempre indicado à impressora, por
+   isso não fica com o tamanho da última impressão feita noutro programa.
+3. **Junção com o PdfCraft de 11/12** (cerca de 270 alterações desde 03/12). Chegam, entre outras
+   coisas: numeração Bates de uma lista de ficheiros (cópias numeradas, os originais não mudam),
+   medições de ângulo e de raio/diâmetro num círculo, botão de ecrã inteiro nos controlos da
+   página, os controlos de navegação podem ficar numa barra em cima (Preferências), comentários
+   copiados colam na mesma posição noutra página, "Copiar para grelha" nos campos de formulário e
+   "Copiar informação da versão" em Acerca. Os textos novos já estão em português de Portugal.
 
 ## Feito a 03/12 (quarta junção com o PdfCraft original)
 

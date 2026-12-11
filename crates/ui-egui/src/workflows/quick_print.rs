@@ -5,18 +5,14 @@
 //! attachment. The settings are the Print dialog's defaults:
 //! - every page, **Fit** (the page fills the sheet edge to edge, keeping its proportions),
 //!   **auto orientation** (each sheet turns to its page), comments and forms as in the dialog;
-//! - **A4**, unless a page is larger than A4 (by more than [`OVERSIZE`]), then **A3**: a drawing
-//!   on A3, A2 or A1 prints on A3, a US Letter page still on A4;
+//! - always **A4** (a larger page, an A3 drawing say, is fitted to A4), whatever paper the
+//!   previous print used, here or in another program;
 //! - one copy, one-sided, in colour, at the print quality remembered from the Print dialog;
 //! - the system's default printer, or the printer named by `printto`.
 //!
 //! The desktop app calls [`print_file`] for each file before any window opens, then exits.
 
-use pdfcraft_engine::print::{self, A3, A4, Content, Layout, Orientation, SizeMode, spool};
-
-/// How much bigger than A4 (on either side) a page may be and still print on A4. US Letter is
-/// 2.8 % wider than A4 and prints on A4; Legal (20 % taller), Tabloid, A3 and up print on A3.
-pub const OVERSIZE: f64 = 1.05;
+use pdfcraft_engine::print::{self, A4, Content, Layout, Orientation, SizeMode, spool};
 
 /// A mistake on Quick Print's command line (a broken shell verb), reported to the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,26 +33,13 @@ impl Usage {
     }
 }
 
-/// The paper for pages of these display sizes (points): A4, or A3 when any page is larger than
-/// A4 by more than [`OVERSIZE`] on either side, whichever way it is turned. Sizes that aren't
-/// finite and positive are ignored.
-pub fn paper_for(sizes: &[(f64, f64)]) -> (f64, f64) {
-    let larger = sizes.iter().any(|&(w, h)| {
-        if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
-            return false;
-        }
-        let (short, long) = (w.min(h), w.max(h));
-        short > A4.0 * OVERSIZE || long > A4.1 * OVERSIZE
-    });
-    if larger { A3 } else { A4 }
-}
-
 /// Quick Print's settings for a document whose pages have these display sizes: every page, Fit,
-/// auto orientation, on [`paper_for`] the pages.
+/// auto orientation, on A4. The paper is always named in the job, so the printer doesn't keep
+/// the size of its last job (A3 from another program, say).
 pub fn settings(sizes: &[(f64, f64)]) -> print::Settings {
     print::Settings {
         pages: (0..sizes.len()).collect(),
-        paper: paper_for(sizes),
+        paper: A4,
         orientation: Orientation::Auto,
         layout: Layout::Size(SizeMode::Fit),
         content: Content::DocumentAndMarkups,
@@ -147,17 +130,12 @@ mod tests {
     const A1: (f64, f64) = (1683.78, 2383.94);
 
     #[test]
-    fn a4_unless_a_page_is_larger() {
-        assert_eq!(paper_for(&[A4]), A4);
-        assert_eq!(paper_for(&[(A4.1, A4.0)]), A4, "a landscape A4 page");
-        assert_eq!(paper_for(&[LETTER, (419.53, 595.28)]), A4, "Letter and A5 print on A4");
-        assert_eq!(paper_for(&[A3]), A3);
-        assert_eq!(paper_for(&[(A3.1, A3.0)]), A3, "a landscape A3 drawing");
-        assert_eq!(paper_for(&[LEGAL]), A3, "Legal is a fifth taller than A4");
-        assert_eq!(paper_for(&[A1]), A3, "larger than A3 still prints on A3 (Fit)");
-        assert_eq!(paper_for(&[A4, A4, A1]), A3, "one large page takes the document to A3");
-        assert_eq!(paper_for(&[]), A4);
-        assert_eq!(paper_for(&[(f64::NAN, 5000.0), (f64::INFINITY, 1.0), (-3000.0, -3000.0), (0.0, 9000.0)]), A4, "junk sizes are ignored");
+    fn every_document_prints_on_a4() {
+        for sizes in
+            [vec![A4], vec![(A4.1, A4.0)], vec![LETTER], vec![LEGAL], vec![print::A3], vec![(print::A3.1, print::A3.0)], vec![A1], vec![A4, A1]]
+        {
+            assert_eq!(settings(&sizes).paper, A4, "{sizes:?}");
+        }
     }
 
     #[test]
@@ -169,12 +147,11 @@ mod tests {
         assert_eq!(s.layout, Layout::Size(SizeMode::Fit));
         assert_eq!(s.content, Content::DocumentAndMarkups);
         assert_eq!(s.region, None);
-        assert_eq!(settings(&[A1]).paper, A3);
-        // The same as a fresh Print dialog, apart from the paper chosen for the pages.
+        // The same as a fresh Print dialog, paper included.
         let dialog = crate::PrintDraft::default().settings(3, &[]).map_err(|e| e.to_string());
         assert_eq!(
-            dialog.map(|d| (d.pages, d.orientation, d.layout, d.content, d.region)),
-            Ok((s.pages, s.orientation, s.layout, s.content, s.region))
+            dialog.map(|d| (d.pages, d.paper, d.orientation, d.layout, d.content, d.region)),
+            Ok((s.pages, s.paper, s.orientation, s.layout, s.content, s.region))
         );
     }
 

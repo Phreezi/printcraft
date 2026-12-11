@@ -15,7 +15,7 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   lives. Never push to it.
 - The current PeDeeFe is the branch **`claude/festive-ptolemy-vzzhws`**: the merge of PdfCraft
   `main` at `54d1d5ef4` (2026-12-03, PdfCraft 0.23.1, rebuilt on storytold/craft-libs) into the
-  previous PeDeeFe branch. Before it: `claude/practical-rubin-4t4ho1` (upstream `9b3e6d6f3`,
+  previous PeDeeFe branch, then PdfCraft `main` at `d1a2e37ba` (2026-12-11) merged into it. Before it: `claude/practical-rubin-4t4ho1` (upstream `9b3e6d6f3`,
   2026-11-23), `claude/lucid-goodall-tnwl5g` (draft PR Phreezi/printcraft#3, PdfCraft
   0.18.1, upstream `5644d56c`, 2026-11-07), and `claude/awesome-darwin-igr6t6` (0.7.1-test.20).
 - New work: branch from the latest PeDeeFe branch (not from `main`), commit, push, and build a test
@@ -79,7 +79,8 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
 
 - **Updates**: see above. PdfCraft's `craft-update` is not used (removed from ui-egui and the app).
 - **Print**: PeDeeFe's own dialog `crates/ui-egui/src/workflows/print_ui.rs` (replaces upstream's
-  `print_ui` + `body.rs` + `draft.rs`): A4/A3 only, Window print area (`Settings::region`),
+  `print_ui` + `body.rs` + `draft.rs`): A4/A3 only, **A4 at every opening** (the paper is not
+  saved in prefs and `open_print` resets it, 2026-12-11), Window print area (`Settings::region`),
   poster with tile grid, "Print as image" (Windows, PowerShell + System.Drawing:
   `crates/print/src/spool/windows.rs`, `crates/print/src/raster.rs`) **on by default on Windows**,
   Enter prints, page choice reset per document, prefs saved under `"print"`. Print crate additions
@@ -92,7 +93,8 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   (windows gone) `finish_printing()` in `apps/pdfcraft/src/main.rs` waits (≤31 min) with
   `spool::wait_for_jobs`, after dropping the single-instance server. The update installer waits
   up to 32 min for the old process.
-- **Quick Print** (`--print FILE…`, `--print-to PRINTER FILE…`; Explorer/Outlook verbs):
+- **Quick Print** (`--print FILE…`, `--print-to PRINTER FILE…`; Explorer/Outlook verbs), always
+  on A4, Fit (larger pages shrink; since 2026-12-11 no A3 for large pages):
   `apps/pdfcraft/src/quick_print.rs`, `crates/ui-egui/src/workflows/quick_print.rs`; parsed in
   `apps/pdfcraft/src/startup.rs`.
 - **One app per user**: since 2026-12 upstream's `apps/pdfcraft/src/single_instance.rs`, with

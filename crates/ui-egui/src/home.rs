@@ -141,8 +141,9 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).collect();
     let recommended: Vec<&'static ToolGroup> = RECOMMENDED.iter().filter(|id| !app.is_tool_pinned(id)).filter_map(|id| catalog::group(id)).collect();
     // PeDeeFe: the card is the fork's help and feedback links (no ArtCraft marks or community
-    // links: PdfCraft's brand licence asks forks to remove them).
-    let community_card = !app.community_card_closed;
+    // links: PdfCraft's brand licence asks forks to remove them). Embedded mode (#2490) leaves it
+    // out, as closing it does.
+    let community_card = !app.community_card_closed && !app.embedded;
     let asked = RefCell::new(Vec::new());
 
     // PLAN: assumed fields `recent_view: RecentView` and `recent_sort: RecentSort` on PdfCraftApp (pdf-hub-w1).
@@ -157,7 +158,7 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         // Open is in the title bar, as in production.
         .offers_open(false)
         .pinned_title(tl!("Folders").to_string())
-        .drop_hint(tl!("Files you open in PdfCraft appear here").to_string())
+        .drop_hint(tl!("Files you open in PdfCraft appear here. Drop a PDF anywhere to open it.").to_string())
         .section(StartPlace::BeforeRecent, |ui, _| {
             let _ = Text::new(tl!("Welcome to PdfCraft").to_string()).role(TypeRole::Display).show(ui);
             let _ = Text::new(tl!("An open-source PDF workbench — local, private, and scriptable.").to_string()).show(ui);

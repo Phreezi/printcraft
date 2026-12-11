@@ -468,7 +468,7 @@ fn print_settings_are_remembered() {
     assert!(first.print_draft.prefs().get("window_poster").is_none());
     let mut old = app();
     old.apply_settings(&print_settings(r#"{"print": {"paper": "A3", "lock_aspect": false, "window_poster": true}}"#));
-    assert_eq!(old.print_draft.paper, 1);
+    assert_eq!(old.print_draft.paper, 0, "a paper saved by an earlier version doesn't come back: A4");
     assert_eq!((old.print_draft.area, old.print_draft.handling), (PrintArea::FullPage, PrintHandling::Size));
     // The print area and the window last for the session, not between sessions.
     let mut window = app();
@@ -477,7 +477,9 @@ fn print_settings_are_remembered() {
     let mut next = app();
     next.apply_settings(&window.settings_snapshot());
     assert_eq!((next.print_draft.area, next.print_draft.region), (PrintArea::FullPage, None));
-    assert_eq!(d.paper, 1);
+    // The paper isn't remembered: the next session starts on A4 after an A3 print.
+    assert!(first.print_draft.prefs().get("paper").is_none());
+    assert_eq!(d.paper, 0);
     assert_eq!(d.duplex, pdfcraft_engine::print::spool::Duplex::LongEdge);
     // Untrusted settings: nonsense keeps the defaults.
     let mut odd = app();
@@ -485,6 +487,25 @@ fn print_settings_are_remembered() {
     assert_eq!(odd.print_draft.paper, 0);
     assert_eq!(odd.print_draft.dpi, 300);
     assert_eq!(odd.print_draft.printer, None);
+}
+
+/// The dialog opens on A4 every time, also after an A3 print or an A3 chosen and cancelled in
+/// the same session.
+#[test]
+fn every_opening_of_the_dialog_starts_on_a4() {
+    let mut h = harness();
+    assert!(h.execute("print.dialog"));
+    h.run_steps(2);
+    h.state_mut().print_draft.paper = 1;
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().print_open);
+    assert!(h.execute("print.dialog"));
+    h.run_steps(2);
+    assert_eq!(h.state().print_draft.paper, 0, "A4 again after A3 was chosen");
+    let settings = h.state().print_draft.settings(1, &[]).expect("settings");
+    assert_eq!(settings.paper, A4);
 }
 
 #[test]
@@ -971,14 +992,14 @@ fn quick_print_prepares_fit_sheets_on_a4_without_the_dialog() {
     let doc = pdfcraft_cos::Document::open(std::sync::Arc::new(pdf)).unwrap();
     let pages = pdfcraft_model::pages(&doc);
     assert_eq!(pages.len(), 1);
-    // The form's 300 × 400 pt page prints on A4; an A3 drawing (landscape) on A3, Fit, turned.
+    // The form's 300 × 400 pt page prints on A4; an A3 drawing (landscape) too, fitted and turned.
     let settings = pdfcraft_ui_egui::quick_print::settings(&[(300.0, 400.0)]);
     assert_eq!((settings.paper, settings.layout, settings.orientation), (A4, print::Layout::Size(SizeMode::Fit), Orientation::Auto));
     let drawing = pdfcraft_ui_egui::quick_print::settings(&[(1190.55, 841.89)]);
     let sheets = print::layout(&[(1190.55, 841.89)], &drawing).unwrap();
     let sheet = sheets[0].size;
-    assert!((sheet.0 - print::A3.1).abs() < 0.01 && (sheet.1 - print::A3.0).abs() < 0.01, "a landscape A3 sheet: {sheet:?}");
-    assert!((sheets[0].placed[0].scale() - 1.0).abs() < 1e-6, "A3 on A3 prints at 100 %");
+    assert!((sheet.0 - A4.1).abs() < 0.01 && (sheet.1 - A4.0).abs() < 0.01, "a landscape A4 sheet: {sheet:?}");
+    assert!(sheets[0].placed[0].scale() < 1.0, "the A3 drawing shrinks to fit A4");
 }
 
 /// Properties… shows the printer driver's own options (CUPS) and sends only those changed.

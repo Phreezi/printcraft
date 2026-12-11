@@ -26,8 +26,10 @@
 //! in the background: the dialog closes at once and a notice says when the job reached the
 //! printer. Jobs go to craft-print's spooler (on Windows its native, vector printing); Print as
 //! image draws the sheets as pictures first, for a driver or file the native path prints badly.
-//! Printer, paper, two-sided, colour, Print as image and quality are remembered between sessions;
-//! the print area and the window, for the session. Which pages to print belongs to the document:
+//! Printer, two-sided, colour, Print as image and quality are remembered between sessions; the
+//! print area and the window, for the session. The paper is not: the dialog always opens on A4,
+//! whatever the last print used (A3 included), so the next print, and Quick Print, don't inherit
+//! it. Which pages to print belongs to the document:
 //! another document starts at All (or at the pages selected in it). "Save as PDF" writes the
 //! print-ready PDF (in a browser it downloads it).
 
@@ -517,7 +519,6 @@ impl PrintDraft {
         serde_json::json!({
             "printer": self.printer,
             "printer_chosen": self.printer_chosen,
-            "paper": PAPER_CHOICES.get(self.paper).map_or("A4", |p| p.0),
             "duplex": match self.duplex { spool::Duplex::Off => "off", spool::Duplex::LongEdge => "long-edge", spool::Duplex::ShortEdge => "short-edge" },
             "grayscale": self.grayscale,
             "collate": self.collate,
@@ -527,7 +528,8 @@ impl PrintDraft {
     }
 
     /// Restore [`Self::prefs`]. Settings are untrusted: anything unknown keeps the default.
-    /// Only the keys read here count, so older files still load: their `lock_aspect` (the
+    /// Only the keys read here count, so older files still load: their `paper` (the paper is A4
+    /// at every opening now), `lock_aspect` (the
     /// "Keep the sheet's proportions" check box, now Shift while dragging) and `window_poster`
     /// (the Window tab's "one sheet / as a poster" choice, now the Size and Poster tabs with the
     /// Window area) are ignored.
@@ -537,9 +539,6 @@ impl PrintDraft {
         }
         if let Some(chosen) = v["printer_chosen"].as_bool() {
             self.printer_chosen = chosen;
-        }
-        if let Some(i) = v["paper"].as_str().and_then(|p| PAPER_CHOICES.iter().position(|c| c.0 == p)) {
-            self.paper = i;
         }
         match v["duplex"].as_str() {
             Some("off") => self.duplex = spool::Duplex::Off,
@@ -617,6 +616,8 @@ impl PdfCraftApp {
             selected,
             which,
             pages_for: Some(id),
+            // Every opening starts on A4: an A3 print before doesn't carry over (MELHORIAS 11/12).
+            paper: 0,
             show_driver_options: false,
             driver_error: None,
             ..keep

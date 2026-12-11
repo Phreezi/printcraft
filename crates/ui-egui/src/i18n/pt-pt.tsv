@@ -5590,3 +5590,55 @@ document scrollbar width	Wide	Larga
 	… and {} more on this page	… e mais {} nesta página
 	…or paste the raw text here; # headings, - bullets	…ou cole o texto original aqui; # títulos, - marcadores
 	− Page {p}	− Página {p}
+# 2026-12-11: strings PdfCraft added since 0.23.1 (54d1d5ef4), written for PeDeeFe.
+	A run numbers at most {n} files.	Cada numeração aceita no máximo {n} ficheiros.
+	Add Bates Numbering to Files	Adicionar numeração Bates a ficheiros
+	Add Bates numbering to files…	Adicionar numeração Bates a ficheiros…
+	Add the files to number.	Adicione os ficheiros a numerar.
+	Agents reach the open window through pdfcraft-cli mcp, on the Control Port (0: any free port).	Os agentes chegam à janela aberta através de pdfcraft-cli mcp, na porta de controlo (0: qualquer porta livre).
+	Beside each original	Ao lado de cada original
+	Box edge marks: bleed has one tick, trim has two, and art has three.	Marcas dos limites das caixas: a sangria tem um traço, o corte tem dois e a arte tem três.
+	Choose a folder for the numbered copies	Escolha uma pasta para as cópias numeradas
+	Choose where the number goes.	Escolha onde fica o número.
+	Copies beside the originals need a name ending, so they don't replace them.	As cópias ao lado dos originais precisam de um final de nome, para não os substituírem.
+	Copy into Grid	Copiar para grelha
+	Copy into Grid…	Copiar para grelha…
+	Copy name ending	Final do nome da cópia
+	Copy version info	Copiar informação da versão
+	Files, numbered in this order	Ficheiros, numerados por esta ordem
+	Full screen mode with menu bar	Modo de ecrã inteiro com barra de menus
+	In a bar at the top	Numa barra em cima
+	In a folder I choose	Numa pasta à minha escolha
+	In the rail	Na barra lateral
+	Let AI agents use this window	Deixar agentes de IA usar esta janela
+	Mark the selected text instead	Marcar antes o texto selecionado
+	Measuring…	A medir…
+	Nothing was numbered: {reason}	Nada foi numerado: {reason}
+	Numbered copies are written; the original files are not changed.	São escritas cópias numeradas; os ficheiros originais não são alterados.
+	Only text fields and check boxes with one export value can be copied into a grid	Só se podem copiar para uma grelha campos de texto e caixas de verificação com um único valor de exportação
+	Page navigation controls	Controlos de navegação das páginas
+	Page navigation controls moved to the rail	Os controlos de navegação das páginas passaram para a barra lateral
+	Page navigation controls moved to the top bar	Os controlos de navegação das páginas passaram para a barra de cima
+	Save copies	Guardar cópias
+	Select one field to copy it into a grid	Selecione um campo para o copiar para uma grelha
+	Select the text it should mark first	Selecione primeiro o texto que deve marcar
+	Start number	Número inicial
+	Suffix	Sufixo
+	The first page is numbered {label}.	A primeira página fica com o número {label}.
+	The name ending can't contain / \\ : * ? " < > |	O final do nome não pode conter / \\ : * ? " < > |
+	The number of digits must be from 1 to 12.	O número de algarismos tem de ser de 1 a 12.
+	The prefix and suffix can have at most 128 characters, and no # or >>.	O prefixo e o sufixo podem ter no máximo 128 caracteres, sem # nem >>.
+	The start number must be at least 1.	O número inicial tem de ser pelo menos 1.
+	This field is read-only, so it can't be signed.	Este campo é só de leitura, por isso não pode ser assinado.
+	couldn't number {name}: {e}	não foi possível numerar {name}: {e}
+	couldn't open {name}: {e}	não foi possível abrir {name}: {e}
+	couldn't read {name}: {e}	não foi possível ler {name}: {e}
+	the copy {name} would replace an original	a cópia {name} substituiria um original
+	the file says {size}	o ficheiro indica {size}
+	the files come to more than {n} MB at {name}	os ficheiros passam de {n} MB em {name}
+	the numbers run out at {name}	os números acabam em {name}
+	two copies would be named {name}	duas cópias ficariam com o nome {name}
+	{name} already exists	{name} já existe
+	{name} has no pages	{name} não tem páginas
+	{name} is password-protected	{name} está protegido por palavra-passe
+	{name} is signed, and numbering it would break the signature	{name} está assinado, e numerá-lo invalidaria a assinatura
