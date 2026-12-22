@@ -8368,7 +8368,7 @@ milestone = "M10"
 status = "shipped"
 commands = ["print.dialog"]
 tools = ["doc_print"]
-evidence = ["crates/print/src/tests.rs::page_selection", "crates/print/src/tests.rs::a_number_in_parentheses_names_the_page_at_that_position", "crates/automation/tests/it/automation.rs::printing_through_tools", "crates/ui-egui/tests/it/print.rs::a_range_typed_into_the_pages_field_is_what_prints"]
+evidence = ["crates/print/src/tests.rs::page_selection", "crates/print/src/tests.rs::a_number_in_parentheses_names_the_page_at_that_position", "crates/automation/tests/it/automation.rs::printing_through_tools", "crates/ui-egui/tests/it/print.rs::print_dialog_prints_the_selected_pages"]
 notes = "all, current, ranges with labels and open ends; (n) names the nth page whatever its label (ISO 32000-2 §12.4.2: labels and page indices need not coincide), alone or as a range end; labels are looked up first, so a page labelled exactly \"(n)\" keeps that name. The same parser serves Combine files ranges. Organize Pages range selection still takes positions only, without labels or (n)."
 
 [[feature]]
@@ -8536,8 +8536,8 @@ milestone = "M10"
 status = "shipped"
 commands = ["print.dialog"]
 tools = ["doc_print"]
-evidence = ["crates/engine/src/tests.rs::printing_colours_as_black_leaves_only_black_and_white", "crates/engine/src/print_raster.rs::black_only_keeps_white_paper_and_blackens_the_rest", "crates/engine/src/tests.rs::low_resolution_printing_keeps_colours_as_black", "crates/automation/tests/it/automation.rs::doc_print_colours_as_black", "crates/ui-egui/src/workflows/print_ui.rs::colours_as_black_print_black_and_white_pictures", "crates/ui-egui/tests/it/print.rs::print_colours_as_black_is_an_advanced_choice"]
-notes = "The Print dialog's Advanced section, and doc_print black_only: the pages print as images (at the Print as image resolution) in pure black and white. Every pixel with a channel below 250 of 255 over white paper prints solid black, the rest white, so colour, grey and antialiased edges come out black and a monochrome printer has no grey to screen. It can't be combined with app-managed colour. Not yet: black-only for vector pages without rendering them, and a threshold of the user's own."
+evidence = ["crates/engine/src/tests.rs::printing_colours_as_black_leaves_only_black_and_white", "crates/engine/src/print_raster.rs::black_only_keeps_white_paper_and_blackens_the_rest", "crates/engine/src/tests.rs::low_resolution_printing_keeps_colours_as_black", "crates/automation/tests/it/automation.rs::doc_print_colours_as_black"]
+notes = "doc_print black_only (PeDeeFe's own Print dialog doesn't offer it): the pages print as images (at the Print as image resolution) in pure black and white. Every pixel with a channel below 250 of 255 over white paper prints solid black, the rest white, so colour, grey and antialiased edges come out black and a monochrome printer has no grey to screen. It can't be combined with app-managed colour. Not yet: black-only for vector pages without rendering them, and a threshold of the user's own."
 
 [[feature]]
 id = "print.print-as-image"
