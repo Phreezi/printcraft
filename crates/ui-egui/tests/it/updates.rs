@@ -533,7 +533,7 @@ fn unsaved_changes_are_asked_about_and_cancelling_keeps_the_update_ready() {
     h.get_by_label_contains("PeDeeFe 99.0.0 is downloaded and verified");
     h.get_by_label("Install and restart").click();
     assert!(ask_to_save(&mut h));
-    h.get_by_label("Don't save").click();
+    h.get_by_label("Don't Save").click();
     // The quit goes ahead once the document is closed: the window closes and the installer starts.
     assert!(wait_for_close(&mut h));
     close_root(&mut h);

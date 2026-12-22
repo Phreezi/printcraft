@@ -60,7 +60,7 @@ fn an_argument_that_is_not_utf8_is_skipped_not_a_crash() {
         let out = run(&args, Stdio::piped());
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{args:?}: {:?} {stderr}", out.status);
-        assert!(String::from_utf8_lossy(&out.stdout).starts_with("pdfcraft "), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("pedeefe "), "{args:?}");
         assert!(stderr.contains("caf\u{FFFD}.pdf") && stderr.contains("not UTF-8"), "{args:?}: says what it skipped: {stderr}");
     }
 }
