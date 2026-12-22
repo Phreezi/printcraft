@@ -5642,3 +5642,86 @@ document scrollbar width	Wide	Larga
 	{name} has no pages	{name} não tem páginas
 	{name} is password-protected	{name} está protegido por palavra-passe
 	{name} is signed, and numbering it would break the signature	{name} está assinado, e numerá-lo invalidaria a assinatura
+
+# 2026-12-22: strings PdfCraft added since 11/12
+	A matching scale reads the same except where a value falls on a rounding step, which can show one step apart.	Uma escala correspondente lê o mesmo, exceto quando um valor cai num degrau de arredondamento, que pode mostrar um degrau de diferença.
+	A script in this document failed.	Um script deste documento falhou.
+	A script in this document failed: {error}	Um script deste documento falhou: {error}
+	A script in this form failed.	Um script deste formulário falhou.
+	A script in this form failed: {error}	Um script deste formulário falhou: {error}
+	Artwork	Arte
+	Choose at least one page.	Escolha pelo menos uma página.
+	Comments, links and measurements move with the content; geospatial measurements do not. What Fill hides stays in the file.	Os comentários, ligações e medições acompanham o conteúdo; as medições geoespaciais não. O que Preencher esconde continua no ficheiro.
+	Copying isn't available while preparing a form	Não é possível copiar enquanto prepara um formulário
+	Could not verify: {why}	Não foi possível verificar: {why}
+	Duplicate & insert after	Duplicar e inserir depois
+	Duplicate & insert before	Duplicar e inserir antes
+	Enter a width and a height.	Introduza uma largura e uma altura.
+	Fill: cover the size, hiding what overflows	Preencher: cobrir o tamanho, escondendo o que sobra
+	Fit: show the whole page inside the size	Ajustar: mostrar a página inteira dentro do tamanho
+	Footer excluded from text selection (% of page height)	Rodapé excluído da seleção de texto (% da altura da página)
+	Give these pages their own scale	Dar a estas páginas a sua própria escala
+	Image flipped horizontally	Imagem espelhada na horizontal
+	Image flipped vertically	Imagem espelhada na vertical
+	Image handling	Tratamento de imagens
+	Image optimization	Otimização de imagens
+	Image quality	Qualidade de imagem
+	Image rotated clockwise	Imagem rodada no sentido dos ponteiros do relógio
+	Image rotated counterclockwise	Imagem rodada no sentido contrário ao dos ponteiros do relógio
+	Instead of {scale}	Em vez de {scale}
+	Items marked {chip} are not available yet.	Os itens marcados com {chip} ainda não estão disponíveis.
+	Larger Thumbnails	Miniaturas maiores
+	Lock aspect ratio	Manter proporções
+	Match each page's orientation	Seguir a orientação de cada página
+	More scales may match than are listed: the list is limited, and the search stops early in a document with very many scales.	Podem corresponder mais escalas do que as listadas: a lista é limitada e a pesquisa para cedo num documento com muitas escalas.
+	New file, page {p}: {pct}% alike	Ficheiro novo, página {p}: {pct}% semelhante
+	No matching scale was found among the ones compared; the document has too many scales to compare them all.	Não foi encontrada nenhuma escala correspondente entre as comparadas; o documento tem demasiadas escalas para as comparar todas.
+	No next view	Sem vista seguinte
+	No other scale in the document reads the same as the rescaled one.	Nenhuma outra escala do documento lê o mesmo que a escala alterada.
+	No other scale reads as {scale} would, so its pages get their own scale either way.	Nenhuma outra escala lê como {scale} leria, por isso as suas páginas ficam com escala própria de qualquer forma.
+	No page matches what you typed	Nenhuma página corresponde ao que escreveu
+	No previous view	Sem vista anterior
+	No tagged figures were found in the first {n} tags. This document has more tags than PdfCraft reads, so later figures are not listed.	Não foram encontradas figuras etiquetadas nas primeiras {n} etiquetas. Este documento tem mais etiquetas do que o PdfCraft lê, por isso as figuras seguintes não são listadas.
+	Page Properties	Propriedades da página
+	Page similarity	Semelhança entre páginas
+	Print colours as black	Imprimir cores a preto
+	Prints the pages as pure black and white pictures: everything that isn't white comes out solid black, with no grey screen.	Imprime as páginas como imagens a preto e branco puro: tudo o que não é branco sai preto sólido, sem tramas de cinzento.
+	Rotation presets	Rotações predefinidas
+	Save image as…	Guardar imagem como…
+	Scale Pages	Redimensionar páginas
+	Scaled pages use	As páginas redimensionadas usam
+	Scores by page	Pontuações por página
+	Select a comment to copy	Selecione um comentário para copiar
+	Select an image to see its properties.	Selecione uma imagem para ver as suas propriedades.
+	Select text, a picture or a comment to copy	Selecione texto, uma imagem ou um comentário para copiar
+	Shared Measuring Scale	Escala de medição partilhada
+	Show a basic title bar for the window buttons instead of the tab strip.	Mostrar uma barra de título simples para os botões da janela em vez da faixa de separadores.
+	Skip text in the bottom part of each page when selecting and copying. Set to 0 to include the whole page.	Ignorar o texto da parte de baixo de cada página ao selecionar e copiar. Use 0 para incluir a página inteira.
+	Smaller Thumbnails	Miniaturas mais pequenas
+	Smaller files for screens and email. Colour and greyscale images above 225 ppi are reduced to 150 ppi at JPEG quality 60. Line art may lose detail.	Ficheiros mais pequenos para ecrã e e-mail. As imagens a cores e em tons de cinzento acima de 225 ppi são reduzidas para 150 ppi com qualidade JPEG 60. Os desenhos de linhas podem perder pormenor.
+	Switch to a document tab first	Mude primeiro para o separador de um documento
+	Text drawn as a clipping mask	Texto desenhado como máscara de recorte
+	The opacity of this image can't be read.	Não é possível ler a opacidade desta imagem.
+	The pages are scaled by different amounts, so no one scale matches them all.	As páginas estão redimensionadas em proporções diferentes, por isso nenhuma escala serve para todas.
+	The pages that use {scale} are scaled by different amounts, so no one scale matches them all and they get their own scale.	As páginas que usam {scale} estão redimensionadas em proporções diferentes, por isso nenhuma escala serve para todas e ficam com escala própria.
+	The text is too small to draw as subscript.	O texto é demasiado pequeno para ser desenhado como índice inferior.
+	The text is too small to draw as superscript.	O texto é demasiado pequeno para ser desenhado como expoente.
+	This document has more than {n} tags, the most PdfCraft reads. Figures in later tags are not listed.	Este documento tem mais de {n} etiquetas, o máximo que o PdfCraft lê. As figuras das etiquetas seguintes não são listadas.
+	This document has more than {n} tags, the most PdfCraft reads. Later tags are not listed.	Este documento tem mais de {n} etiquetas, o máximo que o PdfCraft lê. As etiquetas seguintes não são listadas.
+	This document has no comments to export	Este documento não tem comentários para exportar
+	This document has no form fields to export	Este documento não tem campos de formulário para exportar
+	This file is a temporary copy of an email attachment and could be lost. Choose where to save it.	Este ficheiro é uma cópia temporária de um anexo de e-mail e pode perder-se. Escolha onde o guardar.
+	This text is drawn as a clipping mask for the artwork behind it, so it can't be edited.	Este texto é desenhado como máscara de recorte da arte por trás dele, por isso não pode ser editado.
+	Use an existing scale that matches	Usar uma escala existente que corresponda
+	could not be read	não foi possível ler
+	page {list}	página {list}
+	pages {list}	páginas {list}
+	unnamed scale (object {n})	escala sem nome (objeto {n})
+	{action} (signature action)	{action} (ação de assinatura)
+	{kind} {n}	{kind} {n}
+	{notice} — Document: {name}	{notice} — Documento: {name}
+	{pages} and {n} more	{pages} e mais {n}
+	{ppi} ppi	{ppi} ppi
+	{scale} ({pages})	{scale} ({pages})
+	{scale} is also used on {kept}, which keeps it as it is.	{scale} também é usada em {kept}, que a mantém como está.
+	{what} from {name}	{what} de {name}

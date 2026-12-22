@@ -1,7 +1,7 @@
 # PeDeeFe: lista de melhorias
 
-A lista de pedidos de melhorias. A ronda de 11/12 juntou pela quinta vez o código original
-(PdfCraft de 11/12); as de 03/12, 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
+A lista de pedidos de melhorias. A ronda de 22/12 juntou pela sexta vez o código original
+(PdfCraft de 22/12); as de 11/12, 03/12, 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
 cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
 
 ## Por fazer
@@ -15,6 +15,31 @@ cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
    - arrastar um separador para fora para abrir outra janela (há a vista dividida do PdfCraft).
 2. **Aparência: o tema chamado "ArtCraft"** em Preferências › Aparência vem da biblioteca do
    PdfCraft; mudar-lhe o nome precisa de uma alteração nessa biblioteca.
+
+## Feito a 22/12 (sexta junção com o PdfCraft original)
+
+1. **"O PeDeeFe às vezes não abre".** Quando se fecha o PeDeeFe com uma impressão ainda a
+   decorrer, o programa fica aberto sem janela até a impressão chegar à impressora (para não a
+   cortar a meio). Nesse tempo continuava a aceitar os ficheiros que se abriam a seguir (do
+   Explorador ou do Outlook), mas nunca os mostrava: parecia que o PeDeeFe não abria. Agora, a
+   partir do momento em que as janelas fecham, deixa de aceitar ficheiros e o ficheiro seguinte
+   abre um PeDeeFe novo, com janela.
+2. **Impressões presas.** Com "Imprimir como imagem" (o normal no Windows), uma impressão que
+   deixasse de avançar (impressora ou controlador que não responde, janela escondida do
+   controlador, fila de impressão parada) podia ficar à espera até 30 minutos, com o PeDeeFe
+   aberto e a gastar memória. Agora o PeDeeFe acompanha a impressão folha a folha e desiste ao
+   fim de 5 minutos sem avanço, com uma mensagem a dizer para ver a impressora e a fila de
+   impressão. Uma impressão grande que continua a avançar não é interrompida.
+3. **Porque aparecia "junto com o Outlook".** Não é um erro: o Gestor de Tarefas mostra debaixo
+   do Outlook os programas que o Outlook abriu (um anexo aberto ou impresso a partir do Outlook).
+   A memória era do PeDeeFe; ao fechar o Outlook passa a aparecer em separado.
+4. **Junção com o PdfCraft de 22/12** (cerca de 1800 alterações desde 11/12). Chegam, entre
+   outras coisas: Redimensionar páginas (Organizar páginas), semelhança página a página em
+   Comparar, propriedades da imagem (opacidade, rodar, espelhar, guardar imagem como…), ignorar o
+   rodapé ao selecionar texto (Preferências), miniaturas maiores/mais pequenas no painel de
+   páginas, aviso ao guardar um anexo de e-mail aberto a partir do Outlook (é uma cópia
+   temporária), grupos de medições guardados no ficheiro, e muitas correções. Os textos novos
+   estão em português de Portugal.
 
 ## Feito a 11/12 (quinta junção com o PdfCraft original)
 

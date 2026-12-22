@@ -2,7 +2,7 @@
 //!
 //! Explorer's Print command and Outlook's Quick Print on a PDF attachment run the verb registered
 //! for PeDeeFe's ProgID (packaging/windows/pdfcraft.wxs). The files print with Quick Print's
-//! default settings (`pdfcraft_ui_egui::quick_print`: Fit, A4 or A3 for larger pages, auto
+//! default settings (`pdfcraft_ui_egui::quick_print`: Fit, always A4, auto
 //! orientation, the remembered quality), with no dialog and no window, and the process exits.
 //!
 //! The job is printed by this process, never handed to a running PeDeeFe: Outlook saves the

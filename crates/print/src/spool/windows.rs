@@ -18,8 +18,9 @@ use std::path::Path;
 
 use super::{Duplex, ImageJob, Job};
 
-/// Prints the `sheet-*.png` files of `PDFCRAFT_JOB_DIR` in name order. Reports `note <base64>`
-/// lines (worth showing the user), `done <sheets>`, or `error <base64>` with exit code 1.
+/// Prints the `sheet-*.png` files of `PDFCRAFT_JOB_DIR` in name order. Reports `page <n>` as each
+/// sheet is drawn, `note <base64>` lines (worth showing the user), `done <sheets>`, or
+/// `error <base64>` with exit code 1.
 pub const PRINT_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 function Enc([string] $s) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }
 try {
@@ -91,6 +92,8 @@ try {
       $img.Dispose()
     }
     $state.i++
+    # Progress for PeDeeFe's watchdog: a job that stops moving is given up on.
+    [Console]::Out.WriteLine('page ' + $state.i); [Console]::Out.Flush()
     $e.HasMorePages = ($state.i -lt $files.Count)
   }.GetNewClosure())
   $doc.Print()
@@ -155,6 +158,37 @@ pub fn parse_report(stdout: &str, stderr: &str, success: bool) -> Result<Vec<Str
     }
 }
 
+/// How long a Print as image job may run in all, and how long it may go without a sign of life
+/// (PowerShell writing a line, as it does after every sheet) before PeDeeFe gives up on it.
+/// A driver waiting on a window nobody sees, a printer that never answers or a stuck spooler
+/// then ends with a message after a few minutes instead of holding the app (and its memory)
+/// for half an hour.
+pub const LIMITS: Limits = Limits { total: std::time::Duration::from_secs(30 * 60), idle: std::time::Duration::from_secs(5 * 60) };
+
+/// See [`LIMITS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub total: std::time::Duration,
+    pub idle: std::time::Duration,
+}
+
+impl Limits {
+    /// Why to give up on a job that has run for `total` and been silent for `idle`, or `None`
+    /// to let it go on.
+    pub fn exceeded(self, total: std::time::Duration, idle: std::time::Duration) -> Option<String> {
+        if total > self.total {
+            Some(format!("Windows didn't finish the print job within {} minutes", self.total.as_secs() / 60))
+        } else if idle > self.idle {
+            Some(format!(
+                "the printer or its driver stopped answering for {} minutes (check the printer and its print queue)",
+                self.idle.as_secs() / 60
+            ))
+        } else {
+            None
+        }
+    }
+}
+
 /// Points → hundredths of an inch.
 fn hundredths(pt: f64) -> i64 {
     if pt.is_finite() { (pt / 72.0 * 100.0).round().clamp(1.0, 100_000.0) as i64 } else { 1 }
@@ -214,14 +248,10 @@ fn job_dir(what: &str) -> Result<std::path::PathBuf, crate::PrintError> {
 }
 
 /// Run `script` with Windows PowerShell (no window, no profile), its file in `dir`, giving up
-/// after `timeout`. Returns (succeeded, stdout, stderr).
+/// past `limits` (anything it writes counts as a sign of life). Returns (succeeded, stdout,
+/// stderr).
 #[cfg(windows)]
-fn run_powershell(
-    script: &str,
-    dir: &Path,
-    env: &[(&'static str, String)],
-    timeout: std::time::Duration,
-) -> Result<(bool, String, String), crate::PrintError> {
+fn run_powershell(script: &str, dir: &Path, env: &[(&'static str, String)], limits: Limits) -> Result<(bool, String, String), crate::PrintError> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -244,29 +274,46 @@ fn run_powershell(
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
     let mut child = cmd.spawn().map_err(|e| spool(format!("Windows PowerShell could not be started: {e}")))?;
+    let start = std::time::Instant::now();
+    // When the script last wrote anything.
+    let alive = std::sync::Arc::new(std::sync::Mutex::new(start));
     // Read both pipes on their own threads, so a chatty script can't block on a full pipe.
     let reader = |pipe: Option<Box<dyn Read + Send>>| {
+        let alive = std::sync::Arc::clone(&alive);
         std::thread::spawn(move || {
             let mut s = Vec::new();
-            if let Some(mut p) = pipe {
+            if let Some(p) = pipe {
                 // At most 1 MiB: the scripts write a few short lines.
-                let _ = p.by_ref().take(1 << 20).read_to_end(&mut s);
+                let mut p = p.take(1 << 20);
+                let mut chunk = [0u8; 4096];
+                loop {
+                    match p.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            s.extend_from_slice(&chunk[..n]);
+                            *alive.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+                        }
+                    }
+                }
             }
             String::from_utf8_lossy(&s).into_owned()
         })
     };
     let out = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let err = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let start = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if start.elapsed() > timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(spool(format!("Windows didn't answer within {} seconds", timeout.as_secs())));
+            Ok(None) => {
+                let idle = alive.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed();
+                if let Some(why) = limits.exceeded(start.elapsed(), idle) {
+                    log::warn!("Print as image: {why}; stopping Windows PowerShell");
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(spool(why));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
             Err(e) => return Err(spool(format!("lost track of Windows PowerShell: {e}"))),
         }
     };
@@ -284,8 +331,8 @@ pub fn submit(pdf: &[u8], job: &Job, image: &ImageJob) -> Result<String, crate::
         let sheets = crate::raster::write_sheets(pdf, image.dpi, job.grayscale, &dir)?;
         let paper = sheets.first().map(|s| s.size).ok_or(crate::PrintError::NoPages)?;
         let env = job_env(job, image, &dir, paper);
-        // Big jobs take a while to draw into the spooler; a stuck driver doesn't hang forever.
-        let (ok, out, err) = run_powershell(PRINT_SCRIPT, &dir, &env, std::time::Duration::from_secs(30 * 60))?;
+        // Big jobs take a while to draw into the spooler; a stuck driver is given up on (LIMITS).
+        let (ok, out, err) = run_powershell(PRINT_SCRIPT, &dir, &env, LIMITS)?;
         parse_report(&out, &err, ok).map(|notes| notes.join(" ")).map_err(crate::PrintError::Spool)
     })();
     let _ = std::fs::remove_dir_all(&dir);

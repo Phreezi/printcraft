@@ -241,6 +241,11 @@ fn fit_fills_the_sheet_without_margins() {
 }
 
 #[test]
+fn size_layout_rejects_non_finite_page_dimensions() {
+    assert!(layout(&[(f64::NAN, 200.0)], &settings(vec![0], Layout::Size(SizeMode::Actual))).is_err());
+}
+
+#[test]
 fn multiple_pages_per_sheet() {
     let sizes = vec![(200.0, 300.0); 5];
     let sheets = layout(&sizes, &settings((0..5).collect(), Layout::multiple(4))).unwrap();
@@ -511,7 +516,7 @@ fn spooler_arguments_and_printer_list() {
     assert_eq!(
         lp_args(&job).join(" "),
         format!(
-            "-d Office_Laser -n 3 -t memo.pdf -o collate=false -o sides=two-sided-long-edge -o print-color-mode=monochrome -o fit-to-page=false{}",
+            "-d Office_Laser -n 3 -t memo.pdf -o collate=false -o sides=two-sided-long-edge -o print-color-mode=monochrome -o fit-to-page=false -o print-scaling=none{}",
             macos_auto_tray()
         )
     );
@@ -741,6 +746,22 @@ fn windows_spooler_scripts_and_answers() {
     // The script never interpolates job values: it only reads the environment.
     let script = crate::spool::windows::PRINT_SCRIPT;
     assert!(!script.contains("{}") && script.contains("$ErrorActionPreference = 'Stop'"));
+}
+
+/// PeDeeFe: a Print as image job that stops showing signs of life is given up on long before its
+/// overall limit, so a stuck driver or printer doesn't hold the app for half an hour.
+#[test]
+fn a_silent_print_as_image_job_is_given_up_on_before_a_busy_one() {
+    use crate::spool::windows::LIMITS;
+    use std::time::Duration;
+    let minute = Duration::from_secs(60);
+    assert!(LIMITS.idle < LIMITS.total);
+    assert_eq!(LIMITS.exceeded(minute, minute), None, "a job still drawing sheets goes on");
+    assert_eq!(LIMITS.exceeded(LIMITS.total - minute, Duration::ZERO), None, "a long job that keeps moving goes on");
+    assert!(LIMITS.exceeded(LIMITS.idle + minute, LIMITS.idle + minute).is_some_and(|why| why.contains("stopped answering")));
+    assert!(LIMITS.exceeded(LIMITS.total + minute, Duration::ZERO).is_some());
+    // The script reports each sheet, which is what keeps a long job alive.
+    assert!(crate::spool::windows::PRINT_SCRIPT.contains("'page '"));
 }
 
 /// Windows only: Print as image, two sheets to a PDF file through "Microsoft Print to PDF", the
@@ -993,7 +1014,7 @@ fn printer_option_defaults_and_job_arguments() {
         ..Job::default()
     };
     let args = lp_args(&job).join(" ");
-    assert!(args.ends_with("-o fit-to-page=false -o InputSlot=Tray2 -o EFMediaType=Heavy1"), "{args}");
+    assert!(args.ends_with("-o fit-to-page=false -o print-scaling=none -o InputSlot=Tray2 -o EFMediaType=Heavy1"), "{args}");
     assert!(spool::printer_options("../../etc/passwd").is_empty(), "not a queue name");
 }
 
@@ -1020,7 +1041,9 @@ fn landscape_sheets_ask_cups_to_turn_the_page() {
     assert_eq!(cups_orientation(&[]), None);
     // `lp` is given it, among the job's other options.
     let job = Job { options: ask.into_iter().collect(), ..Job::default() };
-    assert!(lp_args(&job).join(" ").ends_with(&format!("-o fit-to-page=false -o orientation-requested=4{}", macos_auto_tray())));
+    assert!(
+        lp_args(&job).join(" ").ends_with(&format!("-o fit-to-page=false -o print-scaling=none -o orientation-requested=4{}", macos_auto_tray()))
+    );
 }
 
 /// Both submission paths add the orientation through `add_cups_orientation`: after the job's

@@ -314,7 +314,11 @@ fn layout_size(
 ) -> Result<Vec<Sheet>, PrintError> {
     let mut sheets = Vec::new();
     for &p in pages {
-        let d = area.map_or(sizes[p], |a| (a[2] - a[0], a[3] - a[1]));
+        let page_size = sizes[p];
+        if !(page_size.0.is_finite() && page_size.1.is_finite() && page_size.0 > 0.0 && page_size.1 > 0.0) {
+            return Err(PrintError::Invalid("invalid page size".into()));
+        }
+        let d = area.map_or(page_size, |a| (a[2] - a[0], a[3] - a[1]));
         let size = oriented(settings.paper, settings.orientation, d.0 > d.1);
         // PeDeeFe: the whole sheet, no margin: a page the sheet's size prints at exactly 100 %.
         let fit = fit_scale(d, size);

@@ -15,7 +15,7 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   lives. Never push to it.
 - The current PeDeeFe is the branch **`claude/festive-ptolemy-vzzhws`**: the merge of PdfCraft
   `main` at `54d1d5ef4` (2026-12-03, PdfCraft 0.23.1, rebuilt on storytold/craft-libs) into the
-  previous PeDeeFe branch, then PdfCraft `main` at `d1a2e37ba` (2026-12-11) merged into it. Before it: `claude/practical-rubin-4t4ho1` (upstream `9b3e6d6f3`,
+  previous PeDeeFe branch, then PdfCraft `main` at `d1a2e37ba` (2026-12-11) and at `088fc2514` (2026-12-22) merged into it. Before it: `claude/practical-rubin-4t4ho1` (upstream `9b3e6d6f3`,
   2026-11-23), `claude/lucid-goodall-tnwl5g` (draft PR Phreezi/printcraft#3, PdfCraft
   0.18.1, upstream `5644d56c`, 2026-11-07), and `claude/awesome-darwin-igr6t6` (0.7.1-test.20).
 - New work: branch from the latest PeDeeFe branch (not from `main`), commit, push, and build a test
@@ -91,7 +91,11 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   script); exact sizes and posters draw from the paper's corner.
 - **Quit while printing**: print threads hold `spool::job_started()`; after `run_native` returns
   (windows gone) `finish_printing()` in `apps/pdfcraft/src/main.rs` waits (≤31 min) with
-  `spool::wait_for_jobs`, after dropping the single-instance server. The update installer waits
+  `spool::wait_for_jobs`, after dropping the single-instance server. Dropping the server stops it taking
+  launches (`Server::accepting`) and removes its socket, so files opened meanwhile get a new
+  window instead of vanishing into the windowless process (2026-12-22). Print as image gives up
+  on a job after 5 minutes without progress (`spool::windows::LIMITS`; the script writes
+  `page <n>` per sheet), 30 minutes in all. The update installer waits
   up to 32 min for the old process.
 - **Quick Print** (`--print FILE…`, `--print-to PRINTER FILE…`; Explorer/Outlook verbs), always
   on A4, Fit (larger pages shrink; since 2026-12-11 no A3 for large pages):
