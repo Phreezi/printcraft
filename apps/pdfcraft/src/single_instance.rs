@@ -83,30 +83,30 @@ pub struct Server {
 /// PeDeeFe: whether the window behind the server still works. The socket thread answers
 /// launches on its own, so a window that hung (or never came up) used to take every file opened
 /// afterwards and show none of them: "PeDeeFe doesn't open any PDF" until it was ended in Task
-/// Manager. Now a launch's files are taken only when the window runs a pass soon after being
-/// woken; otherwise the launch gets no confirmation and opens a window of its own.
+/// Manager. Now a launch's files are taken only when the window runs a logic step soon after
+/// being woken (minimized or covered windows still run those); otherwise the launch gets no confirmation and opens a window of its own.
 #[derive(Clone)]
 struct Liveness {
     ctx: Arc<OnceLock<egui::Context>>,
-    /// egui passes the window has run (counted by [`Server::connect`]'s hook).
-    passes: Arc<AtomicU64>,
+    /// Logic steps the window has run (counted by [`Server::heartbeat`]).
+    steps: Arc<AtomicU64>,
     started: std::time::Instant,
 }
 
-/// How long a window that was woken has to run a pass.
+/// How long a window that was woken has to run a logic step.
 #[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
-/// How long after start a window may take to run its first pass (files arriving meanwhile wait
+/// How long after start a window may take to run its first logic step (files arriving meanwhile wait
 /// for it, as when several files are opened at once).
 #[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
 const STARTUP_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Liveness {
-    /// Whether the window works: it is still starting (within `grace`), or it runs a pass within
+    /// Whether the window works: it is still starting (within `grace`), or it runs a step within
     /// `wait` of being woken.
     #[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
     fn answering(&self, wait: std::time::Duration, grace: std::time::Duration) -> bool {
-        let before = self.passes.load(Ordering::SeqCst);
+        let before = self.steps.load(Ordering::SeqCst);
         let ctx = self.ctx.get().filter(|_| before > 0);
         let Some(ctx) = ctx else {
             return self.started.elapsed() < grace;
@@ -114,7 +114,7 @@ impl Liveness {
         ctx.request_repaint();
         let deadline = std::time::Instant::now() + wait;
         while std::time::Instant::now() < deadline {
-            if self.passes.load(Ordering::SeqCst) != before {
+            if self.steps.load(Ordering::SeqCst) != before {
                 return true;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -147,7 +147,7 @@ impl Server {
             }
         });
         let (intake, sender) = FileIntake::new(wake);
-        let liveness = Liveness { ctx: Arc::clone(&ctx), passes: Arc::default(), started: std::time::Instant::now() };
+        let liveness = Liveness { ctx: Arc::clone(&ctx), steps: Arc::default(), started: std::time::Instant::now() };
         (Self { ctx, intake: Mutex::new(Some(intake)), accepting: Arc::new(AtomicBool::new(true)), socket, liveness }, sender)
     }
 
@@ -156,17 +156,20 @@ impl Server {
     /// intake; a second call gets an empty one that nothing feeds, since the files go to the first.
     pub fn connect(&self, ctx: &egui::Context) -> FileIntake {
         // A second `connect` keeps the context of the first, which is the one the window runs on.
-        if self.ctx.set(ctx.clone()).is_ok() {
-            let passes = Arc::clone(&self.liveness.passes);
-            ctx.on_begin_pass(
-                "single-instance liveness",
-                Arc::new(move |_| {
-                    passes.fetch_add(1, Ordering::SeqCst);
-                }),
-            );
-        }
+        let _ = self.ctx.set(ctx.clone());
         let taken = self.intake.lock().unwrap_or_else(PoisonError::into_inner).take();
         taken.unwrap_or_else(|| FileIntake::new(Wake::none()).0)
+    }
+
+    /// What the app calls at the start of every logic step, the step that opens the intake's
+    /// files. It is how the socket thread knows the window still works. Not egui's passes: eframe
+    /// runs no pass for a window that is minimized or covered (by Outlook, say), only the logic
+    /// step, which still opens files; counting passes sent every file to a window of its own.
+    pub fn heartbeat(&self) -> impl Fn() + Send + Sync + 'static {
+        let steps = Arc::clone(&self.liveness.steps);
+        move || {
+            steps.fetch_add(1, Ordering::SeqCst);
+        }
     }
 }
 
@@ -628,16 +631,17 @@ mod tests {
         assert!(!server.liveness.answering(short, std::time::Duration::ZERO), "a window that never came up takes nothing");
         let ctx = egui::Context::default();
         let _intake = server.connect(&ctx);
-        ctx.run_pass(egui::RawInput::default(), |_| {}).textures_delta.clear();
-        // Ran once, then stopped: woken, it runs no pass.
+        let beat = Arc::new(server.heartbeat());
+        beat();
+        // Ran once, then stopped: woken, it runs no step.
         assert!(!server.liveness.answering(short, std::time::Duration::ZERO), "a hung window takes nothing");
         // A window that keeps running answers.
         let stop = Arc::new(AtomicBool::new(false));
         let runner = std::thread::spawn({
-            let (ctx, stop) = (ctx.clone(), Arc::clone(&stop));
+            let (beat, stop) = (Arc::clone(&beat), Arc::clone(&stop));
             move || {
                 while !stop.load(Ordering::SeqCst) {
-                    ctx.run_pass(egui::RawInput::default(), |_| {}).textures_delta.clear();
+                    beat();
                     std::thread::sleep(std::time::Duration::from_millis(5));
                 }
             }

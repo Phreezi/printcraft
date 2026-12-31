@@ -743,6 +743,8 @@ fn app_creator<'a>(
             Some(server) => server.connect(&cc.egui_ctx),
             None => craft::platform::open::FileIntake::new(wake).0,
         };
+        // PeDeeFe: every logic step tells the single-instance server the window still works.
+        let heartbeat = instance.map(single_instance::Server::heartbeat);
         // Finder, Open With and the Dock deliver files as Apple events, not arguments; each frame
         // drains them into the intake.
         #[cfg(target_os = "macos")]
@@ -761,7 +763,17 @@ fn app_creator<'a>(
         app.at_exit = Some(Box::new(move || nightly_session::finish_once(&exit_watch, true)));
         #[cfg(target_os = "macos")]
         {
-            app.os_events = Some(apple_events_poll);
+            app.os_events = Some(match heartbeat {
+                Some(beat) => Box::new(move || {
+                    beat();
+                    apple_events_poll();
+                }),
+                None => apple_events_poll,
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        if let Some(beat) = heartbeat {
+            app.os_events = Some(Box::new(beat));
         }
         // First start (or settings from before Units existed): the region's unit.
         app.units = pdfcraft_ui_egui::units::Unit::system();
