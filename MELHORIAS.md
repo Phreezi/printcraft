@@ -1,7 +1,7 @@
 # PeDeeFe: lista de melhorias
 
-A lista de pedidos de melhorias. A ronda de 22/12 juntou pela sexta vez o código original
-(PdfCraft de 22/12); as de 11/12, 03/12, 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
+A lista de pedidos de melhorias. A ronda de 31/12 juntou pela sétima vez o código original
+(PdfCraft de 30/12, versão 0.24.0); as de 22/12, 11/12, 03/12, 23/11 e 7/11 já o tinham feito. A versão de teste publicada instala-se por
 cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
 
 ## Por fazer
@@ -16,7 +16,7 @@ cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
 2. **Aparência: o tema chamado "ArtCraft"** em Preferências › Aparência vem da biblioteca do
    PdfCraft; mudar-lhe o nome precisa de uma alteração nessa biblioteca.
 
-## Feito a 31/12
+## Feito a 31/12 (sétima junção com o PdfCraft original)
 
 1. **"Não consigo abrir nenhum PDF" (recorrente).** Quando o PeDeeFe já está aberto, abrir um
    PDF (duplo clique, Outlook) entrega o ficheiro à janela que já existe. Se essa janela tivesse
@@ -24,6 +24,20 @@ cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
    mostrar, e nenhum PDF abria até se terminar o PeDeeFe no Gestor de Tarefas. Agora, antes de
    aceitar um ficheiro, o PeDeeFe confirma que a janela está a responder (até 4 segundos); se
    não estiver, o ficheiro abre num PeDeeFe novo, com janela própria.
+2. **Um PDF por janela em vez de separadores.** A correção acima confirmava que a janela
+   respondia vendo-a desenhar-se. Mas uma janela minimizada, ou totalmente tapada (pelo Outlook
+   maximizado, por exemplo), não se desenha, e então cada PDF abria numa janela nova. Agora a
+   confirmação vem da parte do PeDeeFe que abre os ficheiros, que continua a trabalhar com a
+   janela minimizada ou tapada: os PDF voltam a abrir em separadores da mesma janela.
+3. **Junção com o PdfCraft de 30/12** (726 alterações), entre elas:
+   - o texto que ainda se está a escrever numa caixa de texto ou num campo de formulário entra
+     na impressão (e, se mudar o número de páginas de um formulário, o PeDeeFe avisa antes de
+     imprimir);
+   - quando a janela não arranca, outro PDF aberto nesse momento abre numa janela própria;
+   - a janela vem para a frente no Windows ao abrir um PDF de fora, sem truques de teclado;
+   - "Retirar tipos de letra incorporados" ao otimizar, medições exportáveis, modelos de
+     página, e muitas correções pequenas.
+   O diálogo de impressão, o instalador e as atualizações continuam a ser os do PeDeeFe.
 
 ## Feito a 22/12 (sexta junção com o PdfCraft original)
 

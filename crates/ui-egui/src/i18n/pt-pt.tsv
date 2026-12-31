@@ -5725,3 +5725,38 @@ document scrollbar width	Wide	Larga
 	{scale} ({pages})	{scale} ({pages})
 	{scale} is also used on {kept}, which keeps it as it is.	{scale} também é usada em {kept}, que a mantém como está.
 	{what} from {name}	{what} de {name}
+# 2026-12-31: strings PdfCraft added since 22/12
+	3D model	Modelo 3D
+	3D model (PRC)	Modelo 3D (PRC)
+	3D model (U3D)	Modelo 3D (U3D)
+	All Pages	Todas as páginas
+	Delete text	Eliminar texto
+	Downloaded measurements.	Medições transferidas.
+	Figure	Figura
+	Incomplete export: PdfCraft reached its limit for reading measurements. The file has {n}; any later ones are missing.	Exportação incompleta: o PdfCraft atingiu o limite de leitura de medições. O ficheiro tem {n}; as seguintes estão em falta.
+	Left out because the name is not UTF-8, so PdfCraft can't use it: {names}	Deixados de fora porque o nome não está em UTF-8 e o PdfCraft não o consegue usar: {names}
+	Only the first {n} instances are listed.	Só são listadas as primeiras {n} ocorrências.
+	Optimizing… unembedding fonts	A otimizar… a retirar tipos de letra incorporados
+	Page templates	Modelos de página
+	Page {page}: {reason}	Página {page}: {reason}
+	PdfCraft can't show 3D models yet	O PdfCraft ainda não consegue mostrar modelos 3D
+	PdfCraft reached its limit for reading measurements. Any later ones are not listed.	O PdfCraft atingiu o limite de leitura de medições. As seguintes não são listadas.
+	Print pages	Imprimir páginas
+	Saved measurements: {n}	Medições guardadas: {n}
+	Scale pages	Redimensionar páginas
+	Space usage is unavailable for this file.	A ocupação de espaço não está disponível para este ficheiro.
+	The date language can't be used.	Não é possível usar o idioma da data.
+	The date pattern can't be used.	Não é possível usar o formato da data.
+	The form's scripts switched to another document, so your text was not added. It is still in its box: try again.	Os scripts do formulário mudaram para outro documento, por isso o texto não foi adicionado. Continua na caixa: tente novamente.
+	The media box was set, but the boxes outside it could not be checked: {error}	A caixa de suporte foi definida, mas não foi possível verificar as caixas fora dela: {error}
+	The real distance is outside the allowed range. Change the page length or scale.	A distância real está fora do intervalo permitido. Altere o comprimento na página ou a escala.
+	The text being typed can't be kept yet.	Ainda não é possível manter o texto que está a ser escrito.
+	The text being typed changed the number of pages. Check the page range, then export again.	O texto que está a ser escrito alterou o número de páginas. Verifique o intervalo de páginas e exporte novamente.
+	The text being typed changed the number of pages. Check the preview, then print again.	O texto que está a ser escrito alterou o número de páginas. Verifique a pré-visualização e imprima novamente.
+	The text being typed changed the number of pages. Select the area again.	O texto que está a ser escrito alterou o número de páginas. Selecione a área novamente.
+	This PDF's Print action only works in the document you are working in; open its tab first.	A ação Imprimir deste PDF só funciona no documento em que está a trabalhar; abra primeiro o separador dele.
+	To keep the unsigned original, choose Cancel, then File > Save as… and use a different file name.	Para manter o original sem assinatura, escolha Cancelar e depois Ficheiro > Guardar como… com outro nome de ficheiro.
+	Undid Recognize text, which Edit ran on this scanned page. Redo makes its text editable again. Scan & OCR ▸ Recognize text reads the page again.	Anulado Reconhecer texto, que Editar executou nesta página digitalizada. Refazer torna o texto editável novamente. Digitalizar e OCR ▸ Reconhecer texto lê a página novamente.
+	Unembed fonts	Retirar tipos de letra incorporados
+	Unsupported measurements: {n}	Medições não suportadas: {n}
+	the copy may no longer meet {standards}, which need embedded fonts	a cópia pode deixar de cumprir {standards}, que exigem tipos de letra incorporados

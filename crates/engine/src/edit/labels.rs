@@ -131,6 +131,7 @@ pub const EDIT_LABELS: &[&str] = &[
     "Edit text",
     "Delete paragraph",
     "Delete {count} paragraphs",
+    "Delete text",
     "Prepare grouped text",
     "Load document font",
     "Move object",
@@ -342,9 +343,12 @@ impl Edit {
             // The level is the standard's own name ("PDF/A-2b"), so it goes in as it stands.
             Edit::ConvertPdfA { level } => Label::with("Save as {level}", level.label()),
             Edit::RemoveStandardId { standard } => Label::with("Remove {standard} identification", standard.label()),
+            Edit::UnembedFonts { .. } => Label::of("Unembed fonts"),
             Edit::SetFieldScript { name, .. } => Label::with("Edit script of {name}", name.as_str()),
             Edit::SetDocumentScript { script: None, .. } => Label::of("Delete document JavaScript"),
             Edit::SetDocumentScript { .. } => Label::of("Edit document JavaScript"),
+            // Deleting a selected paragraph rewrites its block with an empty string.
+            Edit::EditTextBlock { text, .. } if text.is_empty() => Label::of("Delete text"),
             Edit::EditTextLine { .. } | Edit::EditTextBlock { .. } => Label::of("Edit text"),
             Edit::DeleteTextBlocks { blocks, .. } if blocks.len() == 1 => Label::of("Delete paragraph"),
             Edit::DeleteTextBlocks { blocks, .. } => Label::with("Delete {count} paragraphs", blocks.len().to_string()),

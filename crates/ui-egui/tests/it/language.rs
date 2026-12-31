@@ -115,6 +115,12 @@ fn open_language_menu(h: &mut Harness<'static, PdfCraftApp>) {
     h.run_steps(2);
 }
 
+/// Press the Preferences window's Apply button, labelled `label` in the language shown.
+fn apply(h: &mut Harness<'static, PdfCraftApp>, label: &str) {
+    h.get_by(|n| n.role() == Role::Button && n.label().as_deref() == Some(label)).click();
+    h.run_steps(3);
+}
+
 #[test]
 fn preferences_offer_english_and_european_portuguese_only() {
     let mut h = Harness::builder().with_size(egui::vec2(1200.0, 800.0)).build_eframe(|cc| {
@@ -135,14 +141,16 @@ fn preferences_offer_english_and_european_portuguese_only() {
     }
     h.get_by_label("Português (Portugal)").click();
     h.run_steps(3);
-    assert_eq!(h.state().language, "pt-pt");
     assert!(preferences_shown(&h));
-    // The dialog is relabelled at once.
+    // The dialog is relabelled at once, as a preview; Apply keeps the pick.
     assert!(h.query_all_by_label("Idioma da interface").next().is_some());
+    apply(&mut h, "Aplicar");
+    assert_eq!(h.state().language, "pt-pt");
 
     open_language_menu(&mut h);
     h.get_by_label("English").click();
     h.run_steps(3);
-    assert_eq!(h.state().language, "en");
     assert!(h.query_all_by_label("Interface language").next().is_some());
+    apply(&mut h, "Apply");
+    assert_eq!(h.state().language, "en");
 }

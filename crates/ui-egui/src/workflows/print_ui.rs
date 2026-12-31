@@ -487,6 +487,7 @@ impl PrintDraft {
                 _ => Vec::new(),
             },
             grey_pages: false,
+            windows_route: Default::default(),
             driver_settings: None,
         }
     }
@@ -584,6 +585,14 @@ pub(crate) struct PrintJobs {
 }
 
 impl PdfCraftApp {
+    /// Open the Print dialog with what's typed in a form field or open text box already in the
+    /// document, so its preview shows it (#10895).
+    pub(crate) fn commit_and_open_print(&mut self, ctx: &egui::Context) {
+        if self.active_ids().is_some_and(|(_, id)| self.commit_typing_in(ctx, id)) {
+            self.open_print();
+        }
+    }
+
     pub fn open_print(&mut self) {
         let Some((i, id)) = self.active_ids() else { return };
         let current = self.views[i].current();
@@ -709,12 +718,18 @@ impl PdfCraftApp {
     /// returns `true` once the save picker is showing; the file is written on a later frame, when
     /// the user has chosen where.
     pub fn print_now(&mut self) -> bool {
-        // What's typed in a form field is part of what's printed (#166).
         let ctx = self.ctx.clone().unwrap_or_default();
-        if !self.commit_form_typing(&ctx) {
+        let Some((_, id)) = self.active_ids() else { return false };
+        // What's typed in a form field (#166) or an open text box (#10895) is part of what's printed.
+        let pages = self.page_count(id);
+        if !self.commit_typing_in(&ctx, id) {
             return false;
         }
-        let Some((_, id)) = self.active_ids() else { return false };
+        // An XFA form can be laid out on other pages by it, so the chosen pages would be others.
+        if self.page_count(id) != pages {
+            self.notify_tr("The text being typed changed the number of pages. Check the preview, then print again.");
+            return false;
+        }
         let Some(doc) = self.session.get(id) else { return false };
         let labels: Vec<String> = doc.info.pages.iter().map(|p| p.label.clone()).collect();
         let settings = match self.print_draft.settings(doc.info.pages.len(), &labels) {

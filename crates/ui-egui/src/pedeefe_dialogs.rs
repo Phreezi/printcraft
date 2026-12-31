@@ -109,7 +109,7 @@ fn print_dialog(app: &mut PdfCraftApp, ctx: &egui::Context) {
         let &(w, h) = sizes.get(page)?;
         let scale = scales.get(&page).copied().unwrap_or(1.0);
         let request = ThumbRequest::for_cell(w.max(h) as f32 * scale / ppp, ppp);
-        thumbs.state(ctx, &pages, &PrintPage { page, grayscale }, &request, Priority::VISIBLE).shown().map(|t| t.id)
+        thumbs.state(ctx, &pages, &PrintPage { doc: id, page, grayscale }, &request, Priority::VISIBLE).shown().map(|t| t.id)
     };
     // A menu open when the frame starts takes this frame's Escape (it closes the menu, not the dialog).
     let menu_was_open = egui::Popup::is_any_open(ctx);

@@ -77,6 +77,7 @@ pub fn job(printer: Option<&str>, title: &str) -> spool::Job {
         title: title.to_string(),
         options: Vec::new(),
         grey_pages: false,
+        windows_route: Default::default(),
         driver_settings: None,
     }
 }

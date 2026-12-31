@@ -220,6 +220,7 @@ fn spool_job(
             options
         },
         driver_settings: None,
+        windows_route: Default::default(),
     })
 }
 

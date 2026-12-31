@@ -139,27 +139,28 @@ fn the_window_and_windows_taskbar_icons_load_from_the_bundled_png() {
     }
 }
 
+/// The notices the window shows after one frame of `app`.
+fn shown(app: pdfcraft_ui_egui::PdfCraftApp) -> Vec<String> {
+    let mut h = egui_kittest::Harness::builder().build_eframe(move |cc| {
+        install_runtime(&cc.egui_ctx);
+        app
+    });
+    h.run_steps(2);
+    let cards = craft::ui::runtime::toast::cards(&h.ctx, &craft::ui::runtime::env::WindowKey::main());
+    // A posted notice's text is the card's title; a message and bullet lines follow it.
+    cards
+        .iter()
+        .map(|card| {
+            let toast = &card.toast;
+            let parts = toast.title.iter().chain(std::iter::once(&toast.message)).chain(&toast.lines);
+            parts.map(|part| part.as_str()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
+        })
+        .collect()
+}
+
 #[test]
 fn a_software_renderer_is_shown_to_the_user() {
     use eframe::wgpu::DeviceType;
-    // The notices the window shows after one frame of `app`.
-    fn shown(app: pdfcraft_ui_egui::PdfCraftApp) -> Vec<String> {
-        let mut h = egui_kittest::Harness::builder().build_eframe(move |cc| {
-            install_runtime(&cc.egui_ctx);
-            app
-        });
-        h.run_steps(2);
-        let cards = craft::ui::runtime::toast::cards(&h.ctx, &craft::ui::runtime::env::WindowKey::main());
-        // A posted notice's text is the card's title; a message and bullet lines follow it.
-        cards
-            .iter()
-            .map(|card| {
-                let toast = &card.toast;
-                let parts = toast.title.iter().chain(std::iter::once(&toast.message)).chain(&toast.lines);
-                parts.map(|part| part.as_str()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
-            })
-            .collect()
-    }
     // Issue #519: WARP or llvmpipe is announced in the app, not just in pdfcraft.log.
     let mut app = crate::startup::test_app();
     super::notify_software_renderer(&mut app, DeviceType::Cpu);
@@ -558,6 +559,19 @@ fn the_desktop_entry_names_the_window_class() {
     let entry = include_str!("../../../packaging/linux/ai.storyteller.pdfcraft.desktop");
     let class = entry.lines().find_map(|line| line.strip_prefix("StartupWMClass="));
     assert_eq!(class, Some(super::APP_ID));
+}
+
+/// The file manager's "Combine files" entry (#585): a desktop action that hands the selected
+/// files to `--combine`, URIs and all (`%U`, as the main entry).
+#[test]
+fn the_desktop_entry_offers_combine_files() {
+    let entry = include_str!("../../../packaging/linux/ai.storyteller.pdfcraft.desktop");
+    let actions = entry.lines().find_map(|line| line.strip_prefix("Actions=")).unwrap_or_default();
+    assert!(actions.split(';').any(|a| a == "Combine"), "Actions={actions}");
+    let section = entry.split("[Desktop Action Combine]").nth(1).expect("a [Desktop Action Combine] group");
+    let section = section.split("\n[").next().unwrap_or_default();
+    assert!(section.lines().any(|line| line.starts_with("Name=")), "{section}");
+    assert_eq!(section.lines().find_map(|line| line.strip_prefix("Exec=")), Some("pdfcraft --combine %U"));
 }
 
 /// Both flatpak manifests build with the craft-i18n commit `craft-i18n.rev` pins: CI and
