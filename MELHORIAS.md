@@ -16,6 +16,15 @@ cima da anterior (Ajuda › Procurar atualizações, ou o aviso ao abrir).
 2. **Aparência: o tema chamado "ArtCraft"** em Preferências › Aparência vem da biblioteca do
    PdfCraft; mudar-lhe o nome precisa de uma alteração nessa biblioteca.
 
+## Feito a 31/12
+
+1. **"Não consigo abrir nenhum PDF" (recorrente).** Quando o PeDeeFe já está aberto, abrir um
+   PDF (duplo clique, Outlook) entrega o ficheiro à janela que já existe. Se essa janela tivesse
+   encravado (ou nunca tivesse chegado a aparecer), continuava a aceitar os ficheiros sem os
+   mostrar, e nenhum PDF abria até se terminar o PeDeeFe no Gestor de Tarefas. Agora, antes de
+   aceitar um ficheiro, o PeDeeFe confirma que a janela está a responder (até 4 segundos); se
+   não estiver, o ficheiro abre num PeDeeFe novo, com janela própria.
+
 ## Feito a 22/12 (sexta junção com o PdfCraft original)
 
 1. **"O PeDeeFe às vezes não abre".** Quando se fecha o PeDeeFe com uma impressão ainda a

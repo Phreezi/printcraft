@@ -93,7 +93,7 @@ He uses PeDeeFe on Windows PCs; the improvement list he reads is `MELHORIAS.md` 
   (windows gone) `finish_printing()` in `apps/pdfcraft/src/main.rs` waits (≤31 min) with
   `spool::wait_for_jobs`, after dropping the single-instance server. Dropping the server stops it taking
   launches (`Server::accepting`) and removes its socket, so files opened meanwhile get a new
-  window instead of vanishing into the windowless process (2026-12-22). Print as image gives up
+  window instead of vanishing into the windowless process (2026-12-22). Before taking a launch's files the server wakes the window and waits up to 4 s for an egui pass (`Liveness`, counted by an `on_begin_pass` hook; 30 s grace at start), so a hung window no longer swallows every file opened afterwards (2026-12-31). Print as image gives up
   on a job after 5 minutes without progress (`spool::windows::LIMITS`; the script writes
   `page <n>` per sheet), 30 minutes in all. The update installer waits
   up to 32 min for the old process.

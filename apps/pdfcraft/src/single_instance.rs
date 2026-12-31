@@ -27,7 +27,7 @@
 //! no Unix sockets on Windows, and calling Winsock directly would need `unsafe`, which the
 //! workspace forbids.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 use std::time::Duration;
@@ -76,6 +76,51 @@ pub struct Server {
     /// The socket this server listens at, removed when it is dropped so the next launch becomes
     /// the first again.
     socket: Option<std::path::PathBuf>,
+    /// Whether the window is still working, asked before a launch's files are taken.
+    liveness: Liveness,
+}
+
+/// PeDeeFe: whether the window behind the server still works. The socket thread answers
+/// launches on its own, so a window that hung (or never came up) used to take every file opened
+/// afterwards and show none of them: "PeDeeFe doesn't open any PDF" until it was ended in Task
+/// Manager. Now a launch's files are taken only when the window runs a pass soon after being
+/// woken; otherwise the launch gets no confirmation and opens a window of its own.
+#[derive(Clone)]
+struct Liveness {
+    ctx: Arc<OnceLock<egui::Context>>,
+    /// egui passes the window has run (counted by [`Server::connect`]'s hook).
+    passes: Arc<AtomicU64>,
+    started: std::time::Instant,
+}
+
+/// How long a window that was woken has to run a pass.
+#[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long after start a window may take to run its first pass (files arriving meanwhile wait
+/// for it, as when several files are opened at once).
+#[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
+const STARTUP_GRACE: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl Liveness {
+    /// Whether the window works: it is still starting (within `grace`), or it runs a pass within
+    /// `wait` of being woken.
+    #[cfg_attr(not(any(windows, all(unix, not(target_os = "macos")))), allow(dead_code))]
+    fn answering(&self, wait: std::time::Duration, grace: std::time::Duration) -> bool {
+        let before = self.passes.load(Ordering::SeqCst);
+        let ctx = self.ctx.get().filter(|_| before > 0);
+        let Some(ctx) = ctx else {
+            return self.started.elapsed() < grace;
+        };
+        ctx.request_repaint();
+        let deadline = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < deadline {
+            if self.passes.load(Ordering::SeqCst) != before {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
 }
 
 impl Drop for Server {
@@ -102,7 +147,8 @@ impl Server {
             }
         });
         let (intake, sender) = FileIntake::new(wake);
-        (Self { ctx, intake: Mutex::new(Some(intake)), accepting: Arc::new(AtomicBool::new(true)), socket }, sender)
+        let liveness = Liveness { ctx: Arc::clone(&ctx), passes: Arc::default(), started: std::time::Instant::now() };
+        (Self { ctx, intake: Mutex::new(Some(intake)), accepting: Arc::new(AtomicBool::new(true)), socket, liveness }, sender)
     }
 
     /// The intake the UI drains every frame. Files that arrived before the window existed are in
@@ -110,7 +156,15 @@ impl Server {
     /// intake; a second call gets an empty one that nothing feeds, since the files go to the first.
     pub fn connect(&self, ctx: &egui::Context) -> FileIntake {
         // A second `connect` keeps the context of the first, which is the one the window runs on.
-        let _ = self.ctx.set(ctx.clone());
+        if self.ctx.set(ctx.clone()).is_ok() {
+            let passes = Arc::clone(&self.liveness.passes);
+            ctx.on_begin_pass(
+                "single-instance liveness",
+                Arc::new(move |_| {
+                    passes.fetch_add(1, Ordering::SeqCst);
+                }),
+            );
+        }
         let taken = self.intake.lock().unwrap_or_else(PoisonError::into_inner).take();
         taken.unwrap_or_else(|| FileIntake::new(Wake::none()).0)
     }
@@ -365,13 +419,14 @@ fn hand_off(stream: &UnixStream, files: &[String], combine: bool) -> std::io::Re
 fn serve(listener: UnixListener, path: &std::path::Path) -> Claim {
     let (server, sender) = Server::new(Some(path.to_path_buf()));
     let accepting = Arc::clone(&server.accepting);
+    let liveness = server.liveness.clone();
     let started = std::thread::Builder::new().name("single-instance".into()).spawn(move || {
         for stream in listener.incoming() {
             // Closing: no reply, so the launch opens its own window.
             if !accepting.load(Ordering::SeqCst) {
                 continue;
             }
-            let result = stream.and_then(|s| receive(&s, &sender));
+            let result = stream.and_then(|s| receive(&s, &sender, &liveness));
             if let Err(e) = result {
                 log::warn!("single instance: a launch's request failed ({e})");
                 // Don't spin if accepting keeps failing.
@@ -390,7 +445,7 @@ fn serve(listener: UnixListener, path: &std::path::Path) -> Claim {
 
 /// Read one launch's request, queue its files and confirm.
 #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
-fn receive(stream: &UnixStream, sender: &IntakeSender) -> std::io::Result<()> {
+fn receive(stream: &UnixStream, sender: &IntakeSender, liveness: &Liveness) -> std::io::Result<()> {
     use std::io::{BufRead, Read, Write};
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
@@ -401,6 +456,10 @@ fn receive(stream: &UnixStream, sender: &IntakeSender) -> std::io::Result<()> {
         return Ok(());
     }
     let (paths, combine) = parse_request(&line).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "not an open request"))?;
+    // No reply from a window that stopped working: the launch opens its own.
+    if !liveness.answering(ANSWER_WAIT, STARTUP_GRACE) {
+        return Err(std::io::Error::other("the window isn't answering; the launch opens its own"));
+    }
     deliver(sender, paths, combine);
     let mut writer = stream;
     writer.write_all(b"ok\n")
@@ -556,6 +615,36 @@ mod tests {
         let Claim::Primary(second) = claim_at(&path, &["C:\\b.pdf".into()], true, false) else { panic!("the next launch listens") };
         let _intake = second.connect(&egui::Context::default());
         assert!(matches!(claim_at(&path, &["C:\\c.pdf".into()], true, false), Claim::HandedOff));
+    }
+
+    /// PeDeeFe: a window that stopped running (hung, or never came up) takes no more files, so a
+    /// launch opens its own instead of nothing at all.
+    #[test]
+    fn only_a_window_that_runs_takes_files() {
+        let (server, _sender) = Server::new(None);
+        let short = std::time::Duration::from_millis(200);
+        // Starting: files wait for the window, within the grace.
+        assert!(server.liveness.answering(short, std::time::Duration::from_secs(60)));
+        assert!(!server.liveness.answering(short, std::time::Duration::ZERO), "a window that never came up takes nothing");
+        let ctx = egui::Context::default();
+        let _intake = server.connect(&ctx);
+        ctx.run_pass(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        // Ran once, then stopped: woken, it runs no pass.
+        assert!(!server.liveness.answering(short, std::time::Duration::ZERO), "a hung window takes nothing");
+        // A window that keeps running answers.
+        let stop = Arc::new(AtomicBool::new(false));
+        let runner = std::thread::spawn({
+            let (ctx, stop) = (ctx.clone(), Arc::clone(&stop));
+            move || {
+                while !stop.load(Ordering::SeqCst) {
+                    ctx.run_pass(egui::RawInput::default(), |_| {}).textures_delta.clear();
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        });
+        assert!(server.liveness.answering(std::time::Duration::from_secs(5), std::time::Duration::ZERO));
+        stop.store(true, Ordering::SeqCst);
+        runner.join().unwrap();
     }
 
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
